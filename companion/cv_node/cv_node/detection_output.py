@@ -1,8 +1,9 @@
 """What happens to a detection once there is one: a log line when the picture changes,
 a small JSON status file other processes can poll, and optional annotated snapshots.
 
-Nothing here feeds back into flight. Detection is an inspection output, not a navigation
-input — the velocity command still comes from ``obstacle_avoidance`` alone.
+Nothing in this module feeds back into flight. The one place detection does is
+``person_guard.py``: a person in the drone's path stops it (``detect_person_stop``, on by
+default with detection). Everything here is inspection output only.
 """
 
 from __future__ import annotations

@@ -104,6 +104,21 @@ class CVNodeConfig:
     detect_snapshot_min_interval_s: float = 2.0
     detect_snapshot_max_files: int = 200
 
+    # --- person stop (see person_guard.py) ------------------------------------------------
+    # With detection on, a person in the drone's path stops it. On by default whenever
+    # detection is: a detector that sees someone ahead and lets the drone fly on is worse
+    # than none.
+    detect_person_stop: bool = True
+    # A person box shorter than this fraction of the frame height is treated as far away
+    # and ignored. With the standard Camera Module 3 (~41 deg vertical view) a 1.7 m
+    # standing person fills 0.3 of the frame at roughly 7.5 m, a seated one at roughly 5.5 m.
+    detect_person_min_height_frac: float = 0.3
+    # Stay stopped this long after the last sighting: the detector misses the odd frame.
+    detect_person_hold_s: float = 2.0
+    # Older than this, the latest result can't vouch for the path and the drone stops.
+    # Several inference periods of slack at the 2 Hz ceiling.
+    detect_max_result_age_s: float = 1.5
+
     log_level: str = "INFO"
 
     @classmethod

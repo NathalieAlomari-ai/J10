@@ -48,6 +48,10 @@ class DetectionResult:
     inference_ms: float                   # 0.0 when thermal_paused
     cpu_temp_c: Optional[float]
     thermal_paused: bool
+    # time.monotonic() when produced. Freshness checks use this, not wall_time: a Pi with
+    # no RTC can jump its wall clock by months when NTP syncs mid-session. The 0.0 default
+    # reads as infinitely old, so a result built without it never passes as fresh.
+    monotonic_time: float = 0.0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -112,12 +116,14 @@ class DetectionWorker:
         self._update_thermal_gate(temp)
 
         if self._thermal_paused:
-            result = DetectionResult(time.time(), (), 0.0, temp, thermal_paused=True)
+            result = DetectionResult(time.time(), (), 0.0, temp, thermal_paused=True,
+                                     monotonic_time=time.monotonic())
         else:
             started = time.perf_counter()
             detections = self._detector.detect(frame)
             inference_ms = (time.perf_counter() - started) * 1000.0
-            result = DetectionResult(time.time(), tuple(detections), inference_ms, temp, thermal_paused=False)
+            result = DetectionResult(time.time(), tuple(detections), inference_ms, temp, thermal_paused=False,
+                                     monotonic_time=time.monotonic())
 
         with self._lock:
             self._latest = result

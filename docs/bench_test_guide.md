@@ -218,19 +218,26 @@ circumstances.** That's exactly the failure mode
 into walls.") this whole split exists to prevent, and it means something in the install
 or the wiring is wrong, not just untested.
 
-Two more failure modes worth forcing while you're set up, from
+A few more failure modes worth forcing while you're set up, from
 `companion/README.md`/`companion/cv_node/README.md`:
 
 - Unplug the FC's TX wire — Terminal 2 should log `failsafe hover engaged: FC link
   timeout` within `fc_link_timeout_s` (default 3s), independent of whether `cv_node` is
   still running.
-- Cover the camera lens or point it at a blank wall close-up — `cv_node` should log (at
-  `DEBUG`) `zone=featureless blocked=True`, and the commanded velocity should drop to
+- Cover the camera lens or point it at a blank wall close-up — `cv_node` should log
+  `stopping: obstacle avoidance: featureless`, and the commanded velocity should drop to
   zero on the very next command (stops aren't smoothed), even though the CV node is still
   alive and writing `valid=True` commands. This is the node choosing to stop, not the
   bridge's failsafe — see `cv_node/README.md`'s "Known limitation" section for what this
-  heuristic can and can't be trusted to catch. Uncover the lens: the drone should ease
-  back up to speed rather than jump.
+  heuristic can and can't be trusted to catch. Uncover the lens: `cv_node` logs
+  `path clear, moving again`, and the drone should ease back up to speed rather than jump.
+- **With human detection on** (`J10_CV_DETECT_ENABLED=1`, setup in `cv_node/README.md`
+  "Human detection"): have someone stand 2–3 m in front of the camera. `cv_node` should
+  log `stopping: person ahead` within about a second. Have them step out of view: it
+  should stay stopped about 2 s more, then log `path clear, moving again`. Someone standing
+  well off to one side should *not* stop it while it's flying straight. Right after
+  startup, expect `stopping: person check stale` until the first detection lands — the
+  drone doesn't move until the detector has looked.
 
 ---
 

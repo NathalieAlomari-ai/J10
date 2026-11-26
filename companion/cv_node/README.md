@@ -78,8 +78,8 @@ budget.
 ## Human detection
 
 Optional, off by default. With `J10_CV_DETECT_ENABLED=1` the node also runs a small
-object-detection model on the same camera frames and reports people it sees. It is an
-inspection output only — it does not change the velocity command.
+object-detection model on the same camera frames, reports people it sees, and **stops the
+drone when a person is in its path** (see "Person stop" below).
 
 - **Model**: quantized SSD-MobileNet-v1 (COCO), ~4 MB, CPU-only through TFLite. See
   `cv_node/detection.py` for why this and not something in the YOLO family.
@@ -114,6 +114,31 @@ Then run the node with it on:
 J10_CV_DETECT_ENABLED=1 J10_CV_CAMERA_BACKEND=picamera2 j10-cv-node
 ```
 
+### Person stop
+
+With detection on, `cv_node/person_guard.py` checks the latest result every tick and stops
+the drone (zero velocity on the very next command, no smoothing) when:
+
+| Condition | Log line | Setting |
+|---|---|---|
+| A person is in the path: the center zone, plus the side zone the drone is turning into | `stopping: person ahead` | — |
+| …and stays stopped this long after the last sighting (the detector misses the odd frame) | — | `J10_CV_DETECT_PERSON_HOLD_S` (default `2.0`) |
+| No result newer than this (detector lagging or stuck) | `stopping: person check stale` | `J10_CV_DETECT_MAX_RESULT_AGE_S` (default `1.5`) |
+| The thermal gate paused detection | `stopping: person check paused (CPU hot)` | see below |
+
+People whose box is shorter than `J10_CV_DETECT_PERSON_MIN_HEIGHT_FRAC` (default `0.3`) of
+the frame are far away and ignored. With the standard Camera Module 3 that's roughly 7.5 m
+for a standing person and 5.5 m for a seated one. Lower it to stop for people further away.
+
+The last two rows are deliberate: with detection on, the drone only moves while the
+detector can vouch for its path, the same "can't see means don't move" rule as the
+featureless stop. On a hot Pi that means the drone hovers until the CPU cools down. That
+is the intended trade, not a bug.
+
+`J10_CV_DETECT_PERSON_STOP=0` turns this off and keeps detection as an inspection output
+only. Removing `person` from `J10_CV_DETECT_LABELS` while the person stop is on is a
+startup error rather than a person stop that silently never fires.
+
 ### Keeping the Pi Zero 2W cool
 
 The Zero 2W throttles itself at 80 °C and has 512 MB of RAM, so detection is built to stay
@@ -124,7 +149,8 @@ well inside both:
 - **Two of four cores** — `J10_CV_DETECT_THREADS` (default `2`).
 - **Thermal gate** — inference stops at `J10_CV_DETECT_TEMP_PAUSE_C` (default `75`) and
   resumes at `J10_CV_DETECT_TEMP_RESUME_C` (default `68`). Obstacle avoidance keeps
-  running throughout; the status JSON reports `thermal_paused: true`.
+  running throughout; the status JSON reports `thermal_paused: true`. With the person stop
+  on, the drone hovers until detection resumes (see "Person stop").
 
 The OS matters as much as the code. Use **Raspberry Pi OS Lite (64-bit)** — no desktop —
 and run the services directly under systemd. Docker is the wrong trade on this board: the

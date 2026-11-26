@@ -24,8 +24,12 @@ Every tick:
 5. Score each column by edge-pixel density (fraction of pixels Canny marked as an edge).
 6. Steer toward whichever side reads clearest **only if** it beats Center by more than a
    hysteresis margin; otherwise go straight. If every zone reads as cluttered, stop and
-   hold rather than push forward into the "least bad" option.
-7. Smooth the output (EMA) so a single noisy frame doesn't produce a visible jerk.
+   hold rather than push forward into the "least bad" option. If *no* zone has meaningful
+   edges at all (a blank wall filling the view, a covered lens, a dark frame), stop too —
+   "can't see anything" is unknown, not clear.
+7. Smooth the output (EMA) so a single noisy frame doesn't produce a visible jerk. Stops
+   skip the smoothing and land on the very next command; moving off again ramps up from
+   zero.
 
 All of this lives in `cv_node/obstacle_avoidance.py` as two pure functions
 (`compute_zone_edge_densities`, `decide`) with no camera, no shared memory, and no
@@ -45,6 +49,23 @@ project's standing rule that safety enforcement doesn't depend on the model/heur
 producing the command (see the top-level README "Safety" and
 `docs/ARCHITECTURE.md` §"Safety"). Treat this node's output as *a* signal, not *the*
 signal, until it's fused with range data.
+
+What the "featureless" stop (step 6) covers, and what it doesn't:
+
+- **Covered:** a blank surface that fills the whole view, a covered lens, a dark frame.
+  Before this check, all three read as "center is clear" and flew straight ahead at cruise
+  speed.
+- **Not covered:** a blank wall that fills only the center, with textured surroundings to
+  either side. That still reads as "center is clearest" until the drone is close enough
+  for the wall to fill the whole view, at which point the featureless stop catches it.
+  With the standard Camera Module 3 (~66° horizontal view), a 2 m wide wall fills the
+  frame at roughly 1.5 m. A narrow blank pillar may never fill it. Only a forward range
+  sensor closes this gap.
+
+The threshold was sanity-checked against frames from a real indoor flight video of the
+office J10 flies in: the quietest zone in those frames scored 0.031, about 6× above the
+featureless default (0.005), so normal indoor scenes don't trip it. A false trip fails in
+the safe direction (the drone stops).
 
 The requirements this node was built against also mention optical flow (time-to-contact
 via flow magnitude) as an alternative — a more physically-grounded signal for exactly this
@@ -137,7 +158,13 @@ space, they're reasonable starting points. In particular:
   depend entirely on your lens, lighting, and what texture your test space actually has.
   Point the camera at a real "open" hallway and a real "blocked" obstacle, log the raw
   `ZoneDensities` (`log_level=DEBUG`), and set these from what you actually see — don't
-  fly on the defaults.
+  fly on the defaults. One early data point: in two of eight phone frames of the J10
+  office, even the quietest zone scored 0.10, close to the `0.12` blocked threshold, so
+  busy offices may trip "blocked" more than expected. Re-check with the
+  drone's own camera before raising it.
+- **`featureless_density_threshold`** (default `0.005`) — below this in *every* zone, the
+  node stops instead of reading the frame as clear. Keep it well under the densities a
+  real open hallway produces in your space; a false trip only stops the drone.
 - **`write_rate_hz`** (default `8.0`) is a target, not a measured number — profile Canny +
   blur at your actual `frame_width`/`frame_height` on the real Pi Zero 2W before trusting
   it. It's deliberately well under `mavlink_bridge`'s 20 Hz setpoint rate, mirroring the

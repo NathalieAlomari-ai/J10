@@ -27,6 +27,14 @@ class EmaSmoother:
             self._value = self._alpha * new_value + (1.0 - self._alpha) * self._value
         return self._value
 
+    def hold(self, value: float) -> float:
+        """Jump straight to ``value`` and keep smoothing from there. Used for stops: a stop
+        lands immediately, and whatever comes after it ramps up from the stop rather than
+        jumping to full command the way a cold start (``reset``) would."""
+        self._value = value
+        self._initialized = True
+        return self._value
+
     def reset(self) -> None:
         self._value = 0.0
         self._initialized = False

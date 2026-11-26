@@ -225,10 +225,12 @@ Two more failure modes worth forcing while you're set up, from
   timeout` within `fc_link_timeout_s` (default 3s), independent of whether `cv_node` is
   still running.
 - Cover the camera lens or point it at a blank wall close-up — `cv_node` should log (at
-  `DEBUG`) `blocked=True`, and Terminal 2's commanded velocity should go to zero even
-  though the CV node is still alive and writing `valid=True` commands. This is the node
-  choosing to stop, not the bridge's failsafe — see `cv_node/README.md`'s "Known
-  limitation" section for what this heuristic can and can't be trusted to catch.
+  `DEBUG`) `zone=featureless blocked=True`, and the commanded velocity should drop to
+  zero on the very next command (stops aren't smoothed), even though the CV node is still
+  alive and writing `valid=True` commands. This is the node choosing to stop, not the
+  bridge's failsafe — see `cv_node/README.md`'s "Known limitation" section for what this
+  heuristic can and can't be trusted to catch. Uncover the lens: the drone should ease
+  back up to speed rather than jump.
 
 ---
 

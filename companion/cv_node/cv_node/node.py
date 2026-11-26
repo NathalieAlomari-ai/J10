@@ -79,8 +79,14 @@ class CVNode:
             log.exception("vision pipeline error; skipping this tick")
             return
 
-        vx = self._vx_smoother.update(decision.vx)
-        yaw_rate = self._yaw_smoother.update(decision.yaw_rate)
+        if decision.blocked:
+            # Smoothing is for maneuvering, not for stopping: a stop lands on this command,
+            # and the smoothers restart from zero so the next move ramps up from the stop.
+            vx = self._vx_smoother.hold(0.0)
+            yaw_rate = self._yaw_smoother.hold(0.0)
+        else:
+            vx = self._vx_smoother.update(decision.vx)
+            yaw_rate = self._yaw_smoother.update(decision.yaw_rate)
         self.writer.write(vx=vx, vy=decision.vy, vz=decision.vz, yaw_rate=yaw_rate, valid=True)
 
         log.debug(

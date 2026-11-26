@@ -52,12 +52,54 @@ def test_run_writes_one_command_per_iteration():
     assert all(call[4] is True for call in writer.calls)  # valid=True on every real tick
 
 
-def test_blank_scene_commands_forward_center():
-    node, writer = make_node([_blank_frame()], clear_margin=0.0)
+def _corridor_frame() -> np.ndarray:
+    # Textured walls left and right, open center: what an actual clear hallway looks like
+    # to this heuristic. Unlike a blank frame, it has edges -- so it isn't "featureless".
+    frame = _blank_frame()
+    frame[:, 0:40] = _stripes()
+    frame[:, 80:120] = _stripes()
+    return frame
+
+
+def test_corridor_scene_commands_forward_center():
+    node, writer = make_node([_corridor_frame()])
     node.run(max_iterations=3)
     vx, vy, vz, yaw_rate, valid = writer.calls[-1]
     assert vx > 0.0
     assert yaw_rate == 0.0
+
+
+def test_blank_scene_stops_instead_of_flying_forward():
+    # A blank wall filling the view used to read as "center is clear" and fly into it.
+    node, writer = make_node([_blank_frame()])
+    node.run(max_iterations=3)
+    vx, vy, vz, yaw_rate, valid = writer.calls[-1]
+    assert (vx, vy, vz, yaw_rate) == (0.0, 0.0, 0.0, 0.0)
+    assert valid is True  # a deliberate stop by the node, not a failure for the bridge
+
+
+def test_stop_is_immediate_not_smoothed():
+    # Smoothing is for maneuvering. A stop must land on the very next command, not ease
+    # out over several ticks while the drone keeps closing on whatever triggered it.
+    node, writer = make_node([_corridor_frame()])
+    node.run(max_iterations=5)
+    assert writer.calls[-1][0] > 0.0  # cruising
+
+    node.frame_source = SyntheticFrameSource([_blank_frame()])
+    node.run(max_iterations=1)
+    assert writer.calls[-1][0] == 0.0
+    assert writer.calls[-1][3] == 0.0
+
+
+def test_resuming_after_a_stop_ramps_up_from_zero():
+    node, writer = make_node([_blank_frame()])
+    node.run(max_iterations=1)
+    assert writer.calls[-1][0] == 0.0
+
+    node.frame_source = SyntheticFrameSource([_corridor_frame()])
+    node.run(max_iterations=1)
+    resumed_vx = writer.calls[-1][0]
+    assert 0.0 < resumed_vx < node.config.cruise_vx_mps
 
 
 def test_camera_failure_skips_the_tick_without_crashing():

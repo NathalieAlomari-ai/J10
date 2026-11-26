@@ -60,6 +60,12 @@ class CVNodeConfig:
     # Minimum density advantage a side zone needs over center before the node turns
     # instead of going straight — hysteresis against flicker when two zones are close.
     clear_margin: float = 0.02
+    # If even the busiest zone is below this, the frame has almost no edges anywhere: a
+    # blank wall filling the view, a covered lens, or a frame too dark to see. Edge density
+    # can't tell those apart from open space, so the node stops instead of reading them as
+    # "clear". Same caveat as blocked_density_threshold: a starting point, tune it on the
+    # bench (log the raw densities for a real open hallway and keep this well below them).
+    featureless_density_threshold: float = 0.005
 
     # --- output shaping ------------------------------------------------------------------
     cruise_vx_mps: float = 0.25       # forward speed on a clear center

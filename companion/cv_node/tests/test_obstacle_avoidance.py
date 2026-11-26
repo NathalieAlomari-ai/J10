@@ -165,3 +165,46 @@ def test_full_pipeline_steers_away_from_a_textured_left_zone():
     decision = decide(densities, config)
     assert decision.chosen_zone in ("center", "right")
     assert decision.chosen_zone != "left"
+
+
+# -- featureless frames: a blank wall up close, a covered lens, a dark frame -----------------
+
+def test_featureless_zones_stop_instead_of_reading_as_clear():
+    config = make_config(featureless_density_threshold=0.005)
+    d = ZoneDensities(left=0.001, center=0.0, right=0.002)
+    result = decide(d, config)
+    assert result.blocked is True
+    assert result.chosen_zone == "featureless"
+    assert (result.vx, result.vy, result.vz, result.yaw_rate) == (0.0, 0.0, 0.0, 0.0)
+
+
+def test_one_textured_zone_is_enough_to_not_be_featureless():
+    # A real open hallway shows edges somewhere (floor lines, door frames, side walls)
+    # even when the center is empty -- that's what tells it apart from a wall filling the
+    # whole view.
+    config = make_config(featureless_density_threshold=0.005, clear_margin=0.02)
+    d = ZoneDensities(left=0.04, center=0.0, right=0.04)
+    result = decide(d, config)
+    assert result.blocked is False
+    assert result.chosen_zone == "center"
+    assert result.vx == pytest.approx(config.cruise_vx_mps)
+
+
+def test_blank_frame_end_to_end_stops():
+    # The case that used to fly straight ahead at cruise speed: a uniform frame (a plain
+    # wall filling the view) has zero edges in every zone.
+    config = make_config(roi_top_frac=0.0, roi_bottom_frac=1.0)
+    decision = decide(compute_zone_edge_densities(_blank_frame(), config), config)
+    assert decision.blocked is True
+    assert decision.chosen_zone == "featureless"
+    assert decision.vx == 0.0
+
+
+def test_dark_frame_end_to_end_stops():
+    # Covered lens, or lights off: near-black with sensor noise.
+    rng = np.random.default_rng(0)
+    frame = rng.integers(0, 6, size=(120, 120), dtype=np.uint8)
+    config = make_config(roi_top_frac=0.0, roi_bottom_frac=1.0)
+    decision = decide(compute_zone_edge_densities(frame, config), config)
+    assert decision.blocked is True
+    assert decision.chosen_zone == "featureless"

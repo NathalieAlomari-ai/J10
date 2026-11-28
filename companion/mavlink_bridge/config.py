@@ -20,27 +20,28 @@ def _bool(v: str) -> bool:
 
 @dataclass(frozen=True)
 class BridgeConfig:
-    # --- Serial link to the CUAV V7 Nano -----------------------------------------------
-    # /dev/serial0 is the Pi's symlink to the primary UART (see README "Wiring" section
-    # for the raspi-config / config.txt steps needed to free it from the login console).
+    # --- Link to the PX4 flight controller (CUAV V7 Nano) --------------------------------
+    # /dev/ttyACM0 = the FC's USB port (bench tests; PX4 won't arm with USB connected
+    # unless CBRK_USB_CHK=197848). /dev/serial0 = the Pi's UART wired to the FC's TELEM2,
+    # the PX4 way to fly with a companion computer (docs/fc_setup.md). run.sh picks.
+    # Any pymavlink connection string works too, e.g. udpin:0.0.0.0:14540 for PX4 SITL.
     serial_port: str = "/dev/serial0"
-    # 921600 is the commonly recommended companion-computer baud for ArduPilot telemetry
-    # ports (matches SERIALx_BAUD=921 on the FC side). Verify against the CUAV V7 Nano
-    # manual for the physical port used — see README references.
+    # TELEM2 speed: must match SER_TEL2_BAUD on the FC. Ignored on USB.
     baud: int = 921_600
+    # Must equal the FC's MAV_SYS_ID (1 on JN-10): PX4 only republishes STATUSTEXT
+    # (the "JN10 brake: ..." messages) to the ground station from its own system ID.
     mavlink_source_system: int = 1
     # MAV_COMP_ID_ONBOARD_COMPUTER (191) — identifies this process as a companion computer
     # rather than the autopilot itself. https://mavlink.io/en/messages/common.html#MAV_COMPONENT
     mavlink_source_component: int = 191
 
     # --- Setpoint streaming --------------------------------------------------------------
-    # ArduPilot's guided-mode setpoint watchdog trips after ~3s of silence (see README).
-    # 20 Hz gives a wide safety margin against that while staying cheap on a Pi Zero 2W.
+    # PX4 needs OFFBOARD setpoints at >2 Hz or it leaves OFFBOARD (COM_OF_LOSS_T). 20 Hz
+    # gives a wide margin while staying cheap on a Pi Zero 2W. Outside OFFBOARD, PX4
+    # ignores these setpoints.
     setpoint_rate_hz: float = 20.0
     heartbeat_rate_hz: float = 1.0
-    # MAV_FRAME_BODY_NED — body-relative velocity. Confirm this
-    # value (8) is still current for your ArduPilot version — see README references; some
-    # ArduPilot releases prefer MAV_FRAME_BODY_OFFSET_NED (9) for velocity-only commands.
+    # MAV_FRAME_BODY_NED — body-relative velocity; PX4's receiver handles it directly.
     coordinate_frame: int = 8  # MAV_FRAME_BODY_NED
 
     # --- Shared-memory adapter to the CV node --------------------------------------------
@@ -59,13 +60,13 @@ class BridgeConfig:
     fc_link_timeout_s: float = 3.0
 
     # --- Braking under RC: forward the CV node's obstacle scan ----------------------------
-    # Sends what the camera sees ahead to ArduPilot as OBSTACLE_DISTANCE, so its own
-    # obstacle avoidance brakes the pilot's stick input in Loiter. The FC side has to be
-    # set up for it: cv_node README "Braking under RC" (PRX1_TYPE=2, AVOID_ENABLE, ...).
+    # Sends what the camera sees ahead to PX4 as OBSTACLE_DISTANCE, so its Collision
+    # Prevention brakes the pilot's stick input in Position mode. The FC side has to be
+    # set up for it: docs/fc_setup.md (CP_DIST=1.6, CP_GO_NO_DATA=1, ...).
     rc_brake_enabled: bool = True
     obstacle_shm_name: str = "j10_cv_obstacles"
     # A scan older than this is not trusted, and the bridge reports "can't see" instead.
-    # Under ArduPilot's own 0.5 s proximity timeout, so the FC never sees a gap.
+    # Under PX4's own 0.5 s obstacle-data timeout, so the FC never sees a gap.
     obstacle_stale_timeout_s: float = 0.4
     # "Can't see" (no fresh scan) is reported as an obstacle at this distance across this
     # arc ahead -- the same as cv_node's brake_distance_m / camera_hfov_deg defaults. Used
@@ -85,7 +86,9 @@ class BridgeConfig:
     # This bridge NEVER arms the vehicle and, by default, never changes flight mode either
     # — matching the project's standing rule that a human on the transmitter (the ELRS
     # link in the BOM) holds arming/mode authority. See README "Safety posture".
-    auto_request_guided_mode: bool = False
+    # True = switch PX4 to OFFBOARD once the setpoint stream is running (the camera then
+    # flies the drone). Leave off for the RC-brake tests.
+    auto_request_offboard_mode: bool = False
 
     log_level: str = "INFO"
 

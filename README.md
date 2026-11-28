@@ -69,8 +69,8 @@ RC brake FC parameters, barcode reader).
 
 | Part | Component |
 |---|---|
-| Flight controller | CUAV V7 Nano (ArduPilot) |
-| Onboard computer | Raspberry Pi Zero 2W (own 5V/3A power supply), connected to the FC by USB |
+| Flight controller | CUAV V7 Nano (PX4) |
+| Onboard computer | Raspberry Pi Zero 2W (own 5V/3A power supply), connected to the FC by USB (bench) or TELEM2 (flying) |
 | Camera | Raspberry Pi Camera Module 3, facing forward |
 | Indoor positioning | Micoair MTF-01 (optical flow + distance to the floor) |
 | Range sensor | TFmini-S (damaged, not used) |
@@ -78,16 +78,22 @@ RC brake FC parameters, barcode reader).
 | Motors / ESCs | T-MOTOR F60 PRO V 1950KV, T-MOTOR F45A 6S |
 | Propellers | HQProp Ethix S5 5040, inside prop guards |
 | Radio | ELRS receiver + handheld transmitter |
-| Telemetry | CUAV PW-LINK (WiFi to Mission Planner) |
+| Telemetry | CUAV PW-LINK (WiFi to QGroundControl / the SHM Remote app) |
 
 ## Safety rules
 
 1. **Props off** for every bench test.
 2. **The software never arms the drone or changes its flight mode.** The pilot does, on
    the RC transmitter.
-3. **Stabilize mode turns off all braking.** Keep it on a switch: it's the pilot's way out.
+3. **The brake only works in Position mode.** Altitude and Stabilized turn it off: keep one on a switch, it's the pilot's way out.
 
 ## Checks
 
-Every push to GitHub runs all the tests automatically (191 tests, no drone needed). To run
+Every push to GitHub runs all the tests automatically (199 tests, no drone needed). To run
 them on a computer: `pytest companion/j10_shm_protocol/tests companion/tests companion/cv_node/tests`.
+
+**The RC brake against real PX4 (simulator, no drone):** `tools/px4_sitl_brake_test.py`
+runs the bridge against PX4 SITL, fakes the camera, pushes the stick and checks that PX4
+stops the drone: path clear → moves, obstacle → blocked, backward still works, camera
+data stale → blocked, and the `JN10 brake` messages reach the ground station. How to
+start the simulator is at the top of the script.

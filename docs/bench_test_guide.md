@@ -20,8 +20,8 @@ full technical detail behind it.
    ([top-level README](../README.md) "Safety rules"): bring up and
    validate the failsafe path with props off before they ever go back on.
 2. **This software never arms the vehicle and never changes flight mode.**
-   `mavlink_bridge` streams velocity setpoints unconditionally, but ArduPilot ignores
-   offboard setpoints unless the vehicle is armed and in GUIDED — and arming/mode changes
+   `mavlink_bridge` streams velocity setpoints unconditionally, but PX4 ignores
+   offboard setpoints unless the vehicle is armed and in OFFBOARD — and arming/mode changes
    are deliberately left to the human on the ELRS transmitter
    (`companion/README.md` "Safety posture"). If you arm during this bench test, you are
    the one doing it, on purpose, watching a deadman switch.
@@ -43,7 +43,7 @@ full technical detail behind it.
 | Raspberry Pi Camera Module 3 | `cv_node`'s only sensor input |
 | 5V/3A BEC | Powers the Pi. **Do not power the Pi from the FC's 5V rail** — separate supply, per `companion/README.md` "Wiring" |
 | ELRS receiver + handheld transmitter | Arming/mode authority — the human's, not the software's (see Safety §2 above) |
-| Micoair MTF-01 (optical flow + LiDAR), TFmini-S | Not exercised by this specific bench test (no arming, no GUIDED flight), but must be wired and configured per [`fc_setup.md`](fc_setup.md) before any step past this guide — indoor EKF3 has no GPS to fall back on |
+| Micoair MTF-01 (optical flow + LiDAR), TFmini-S | Not exercised by this specific bench test (no arming, no OFFBOARD flight), but must be wired and configured per [`fc_setup.md`](fc_setup.md) before any step past this guide — indoor EKF2 has no GPS to fall back on |
 
 Airframe, motors, ESCs, props: physically present is fine, but **props stay off** — see
 Safety §1. Nothing in this guide needs the vehicle to actually be capable of flight.
@@ -59,8 +59,8 @@ summarized:
   serial hardware **Yes** (or `enable_uart=1` / `dtoverlay=disable-bt` in
   `/boot/firmware/config.txt`), then reboot — this is what makes `/dev/serial0` the real
   UART instead of the login console.
-- FC: `SERIALx_PROTOCOL=2` (MAVLink2), `SERIALx_BAUD=921` on whichever `SERIALx` maps to
-  the port wired above (matches the bridge's default `921600` baud).
+- FC (PX4, Pi on TELEM2): `MAV_1_CONFIG=102` (TELEM 2), `MAV_1_MODE=2` (Onboard),
+  `SER_TEL2_BAUD=921600` (matches the bridge's default baud), then reboot the FC.
 - Camera Module 3: connected to the Pi's CSI port, enabled and testable independently of
   this stack first (`libcamera-hello` or equivalent) — if the camera doesn't work outside
   this software, it won't work inside it either.
@@ -73,17 +73,17 @@ when it starts. No code change, just a different value:
 | Link | `J10_BRIDGE_SERIAL_PORT` | Use it for |
 |---|---|---|
 | UART (above) | `/dev/serial0` | Flight. The default |
-| **USB cable**: Pi's micro-USB **data** port (the one marked USB, not PWR) → FC's USB-C | `/dev/ttyACM0` | Flight. As dependable as the UART |
+| **USB cable**: Pi's micro-USB **data** port (the one marked USB, not PWR) → FC's USB-C | `/dev/ttyACM0` | Bench tests. PX4 won't arm while USB is connected (`CBRK_USB_CHK`), so fly on the UART |
 | **WiFi through the PW-LINK**: the Pi joins the PW-LINK's WiFi network | `udpin:0.0.0.0:14550` (or `tcp:<PW-LINK IP>:<port>` if the PW-LINK is set to TCP) | **Bench tests only** |
 
 Why WiFi is bench-only: a WiFi dropout cuts the Pi off from the FC. With the Pi
-commanding in GUIDED, the bridge can't send its failsafe hover over a link that's down;
+commanding in OFFBOARD, the bridge can't send its failsafe hover over a link that's down;
 with RC braking, the FC stops receiving obstacle data. The UART or USB cable doesn't
 drop out. The WiFi link is still the quickest way to bring the software up while the
 wiring is being sorted out.
 
 With WiFi, check the PW-LINK's settings page for whether it sends MAVLink over UDP or
-TCP, and on which port. The ground station (Mission Planner/QGroundControl) uses the same
+TCP, and on which port. The ground station (QGroundControl / SHM Remote) uses the same
 PW-LINK; if the Pi gets no `FC HEARTBEAT received`, close the ground station and try
 again in case the PW-LINK serves one client at a time.
 
@@ -106,7 +106,7 @@ again in case the PW-LINK serves one client at a time.
 │   /dev/serial0 (UART) ──────────────────────────────────────────┐                  │
 └───────────────────────────────────────────────────────────────┼──────────────────┘
                                                                     ▼
-                                                       CUAV V7 Nano (ArduPilot)
+                                                       CUAV V7 Nano (PX4)  
 ```
 
 Three independent processes, one contract between them:
@@ -272,13 +272,13 @@ How the pilot-assist braking works and the FC parameters it needs:
 
 The FC won't move anything with props off, but it shows what it's being told:
 
-1. Both services running (section 4). In Mission Planner, open the **Messages** tab and
-   the proximity view (Flight Data → right-click the map or HUD, or `Ctrl+F` →
-   **Proximity**, depending on the version).
-2. **Nothing in front of the camera**: Messages shows `JN10: path clear`; the proximity
-   view shows nothing ahead.
-3. **Cover the lens**: `JN10 brake: can't see (blank view)`, and the proximity view
-   shows an obstacle 1.5 m ahead, across the front.
+1. Both services running (section 4). In QGroundControl, open the messages (bell /
+   megaphone icon) and, for the distances, **Analyze Tools → MAVLink Inspector →
+   OBSTACLE_DISTANCE** (or the obstacle overlay on the fly view, if your QGC shows it).
+2. **Nothing in front of the camera**: messages show `JN10: path clear`;
+   `OBSTACLE_DISTANCE` shows nothing ahead (`max_distance + 1` in the front bins).
+3. **Cover the lens**: `JN10 brake: can't see (blank view)`, and an obstacle 1.5 m
+   (150 cm) ahead, across the front.
 4. **With human detection on**: someone stands 3 m in front of the camera.
    `JN10 brake: person ahead`, and an obstacle at roughly 3 m in their direction. Ask
    them to step closer and to one side: the distance and direction should follow.
@@ -288,9 +288,10 @@ The FC won't move anything with props off, but it shows what it's being told:
 If step 5 shows nothing ahead instead, **don't fly**: a dead camera would read as a
 clear path.
 
-### First flights (props on, Loiter, in this order)
+### First flights (props on, Position mode, in this order)
 
-Only once the drone already holds position well in Loiter with the optical flow.
+Only once the drone already holds position well in Position mode with the optical flow,
+and with the Pi on TELEM2 (PX4 won't arm with USB connected).
 Fly slowly toward each target, and stop pushing the stick the moment it brakes:
 
 | # | Target | Pass |
@@ -300,14 +301,15 @@ Fly slowly toward each target, and stop pushing the stick the moment it brakes:
 | 3 | A real person, behind a table or a net | The same |
 | 4 | An empty corridor, 5 minutes | No more than one brake with nothing there |
 
-Throughout: the pilot can always back away, and switching to **Stabilize** ends all
-braking. Have that ready on a switch before the first run.
+Throughout: the pilot can always back away, and switching to **Altitude** or
+**Stabilized** ends all braking (Collision Prevention only works in Position mode). Have
+that ready on a switch before the first run.
 
 ## 8. Troubleshooting
 
 | Symptom | Likely cause |
 |---|---|
-| `TimeoutError: no HEARTBEAT from flight controller` | Wiring (TX/RX swapped is the classic one), wrong `SERIALx`, or `SERIALx_BAUD` mismatch. Confirm the FC is even powered and its `SERIALx_PROTOCOL=2`. |
+| `TimeoutError: no HEARTBEAT from flight controller` | Wiring (TX/RX swapped is the classic one), wrong TELEM port, or `SER_TEL2_BAUD` mismatch. Confirm the FC is even powered and `MAV_1_CONFIG=102`. |
 | `ImportError: cannot import name '...' from 'j10_shm_protocol' (unknown location)` | The `python -m` / cwd pitfall in §3 — use the installed commands instead, or run from a directory that isn't `companion/`. |
 | `cv_node` fails to start: `failed to initialize CV node (camera backend 'picamera2')` | `picamera2` not actually importable — confirm `python3 -c "import picamera2"` works against the **system** Python (not inside the venv) and that the venv was created with `--system-site-packages`. |
 | Bridge never logs `failsafe cleared` | See §5 above — confirm matching `shm_name` on both sides first. |
@@ -324,7 +326,7 @@ braking. Have that ready on a switch before the first run.
   heuristic, its known limitation, tuning guidance.
 - [`companion/j10_shm_protocol/README.md`](../companion/j10_shm_protocol/README.md) — the
   shared-memory wire contract.
-- [`fc_setup.md`](fc_setup.md) — the flight controller parameters: EKF3/MTF-01 indoor
-  GPS-denied setup, and the RC brake.
+- [`fc_setup.md`](fc_setup.md) — the PX4 parameters: EKF2/MTF-01 indoor
+  GPS-denied setup, the Pi link, and the RC brake (Collision Prevention).
 - [`../README.md`](../README.md) — top-level project scope and the two non-negotiable
   safety rules referenced throughout this guide.

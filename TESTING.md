@@ -47,7 +47,7 @@ USB cable, from the Pi to the FC:
 
 - **Pi side:** the micro-USB port in the **middle**, marked **USB**. Not the one at the
   edge marked PWR: that one is power only.
-- **FC side:** the same USB port you use for Mission Planner on a laptop.
+- **FC side:** the FC's USB port (the one you'd use for QGroundControl on a laptop).
 - Some micro-USB cables only charge. If nothing shows up, try another cable.
 
 The Pi still gets its power from its own 5V supply (BEC), as before.
@@ -85,10 +85,19 @@ program isn't running yet. Leave this window open.
 **3a. The camera by itself.** In a second terminal window:
 
 ```bash
-rpicam-still -o ~/test.jpg     # on older Raspberry Pi OS: libcamera-still -o ~/test.jpg
+rpicam-still --rotation 180 -o ~/test.jpg
 ```
 
 ✅ **Pass:** it saves `~/test.jpg`, and the photo looks right (not black, not upside down).
+
+The camera sits **upside down** on JN-10, so `--rotation 180` is what turns it the right
+way up; the camera programs do the same by themselves (`J10_CV_CAMERA_ROTATION_DEG`,
+default 180). If the photo is upside down *with* `--rotation 180`, the camera has been
+remounted: run everything with `export J10_CV_CAMERA_ROTATION_DEG=0`.
+
+Only one program can use the camera at a time. If it says the camera is busy, close the
+video in the SHM Remote app (its camera server only holds the camera while someone
+watches), or on the Pi: `pkill -f jn10_cam.py`.
 
 **3b. The camera program.** In the same second window:
 
@@ -143,22 +152,27 @@ run `./test1.sh` again.
 
 This is what makes the drone brake when the pilot flies toward a person or a wall.
 
-**5a. Set up the FC once.** Mission Planner → Config → Full Parameter List:
+JN-10 runs **PX4**: the brake is PX4's **Collision Prevention**, and it works in
+**Position** mode.
+
+**5a. Set up the FC once.** QGroundControl → Vehicle Setup → Parameters (search by name):
 
 | Parameter | Set to |
 |---|---|
-| `PRX1_TYPE` | `2` |
-| `AVOID_ENABLE` | `3` |
-| `AVOID_MARGIN` | `1.5` |
-| `AVOID_BEHAVE` | `1` |
-| `AVOID_BACKUP_SPD` | `0` |
+| `CP_DIST` | `1.6` |
+| `CP_GO_NO_DATA` | `1` |
+| `CP_GUIDE_ANG` | `0` |
 
-Write the parameters, then **reboot the FC**.
+Then **reboot the FC** (Parameters → Tools → Reboot Vehicle).
 Also check the indoor-flight settings in [`docs/fc_setup.md`](docs/fc_setup.md) (section 1).
 
-**5b. Test it.** Connect Mission Planner over the PW-LINK, as usual. Run `./run.sh bridge`
-in one window and `./run.sh camera` in another. In Mission Planner, watch the
-**Messages** tab:
+When the bridge starts it checks these and prints `PX4 setup OK` or `PX4 setup: …` with
+what's wrong.
+
+**5b. Test it.** Connect QGroundControl over the PW-LINK, as usual (or the SHM Remote
+app: its message list shows the same). Run `./run.sh bridge` in one window and
+`./run.sh camera` in another. In QGroundControl, watch the **messages** (the bell /
+megaphone icon at the top):
 
 | Do this | Messages must show |
 |---|---|
@@ -197,12 +211,16 @@ Press Ctrl-C to stop. Photos are in `~/scans`.
 ## Step 7. First flights
 
 **Only when steps 1 to 6 all pass**, and the drone already holds its position well in
-**Loiter** (no drifting).
+**Position** mode (no drifting).
 
-Before the first run: put **Stabilize** on a switch. Stabilize turns all braking off:
-it's the pilot's way out.
+Before the first run:
 
-Fly in **Loiter**, slowly, toward each target, in this order:
+- **Move the Pi to TELEM2.** PX4 won't arm with the USB cable plugged in
+  ([`docs/fc_setup.md`](docs/fc_setup.md) section 2).
+- Put **Altitude** (or **Stabilized**) on a switch. They turn all braking off: it's the
+  pilot's way out.
+
+Fly in **Position** mode, slowly, toward each target, in this order:
 
 | # | Fly toward | Pass |
 |---|---|---|
@@ -220,7 +238,9 @@ Fly in **Loiter**, slowly, toward each target, in this order:
 | `run ./test1.sh first` | The code isn't installed. Do step 0 |
 | `failed to initialize CV node (camera backend 'picamera2')` | The camera isn't found. Check the ribbon cable, then step 3a |
 | Bridge stuck before `FC HEARTBEAT received` | The Pi can't hear the FC. Step 1 |
-| `PreArm: PRX1: No Data` in Mission Planner | The bridge isn't running. Start `./run.sh bridge` first |
-| The drone won't go forward in Loiter | Read Messages: it says why (`JN10 brake: ...`). Fly backward, or switch to Stabilize |
+| `Preflight Fail: USB connected` | PX4 won't arm with the Pi on USB. Use TELEM2 for flying ([`docs/fc_setup.md`](docs/fc_setup.md) section 2) |
+| `PX4 setup: CP_DIST…` in the bridge window | Collision Prevention is off or `CP_DIST` isn't 1.6. Step 5a |
+| The drone won't move at all in Position mode | No obstacle data: the bridge isn't running (PX4 switches to Hold after 5 s). Start `./run.sh bridge`, or fly in Altitude |
+| The drone won't go forward in Position mode | Read the messages: they say why (`JN10 brake: ...`). Fly backward, or switch to Altitude |
 
 More detail, for later: [`docs/bench_test_guide.md`](docs/bench_test_guide.md).

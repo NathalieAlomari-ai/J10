@@ -179,11 +179,11 @@ class CVCommandReader:
 # Obstacle scan: what the CV node sees ahead, as distances, for RC-flight braking
 # =========================================================================================
 #
-# The velocity command above only matters in GUIDED, where the Pi flies. When the pilot
-# flies by RC, ArduPilot ignores it. What ArduPilot *does* act on in Loiter is its own
-# obstacle avoidance, fed by proximity data: "obstacle at this angle, this far away". This
-# second segment carries exactly that, from the CV node to the bridge, which forwards it
-# as a MAVLink OBSTACLE_DISTANCE message. ArduPilot then brakes the pilot's stick input.
+# The velocity command above only matters in OFFBOARD, where the Pi flies. When the pilot
+# flies by RC, PX4 ignores it. What PX4 *does* act on in Position mode is its Collision
+# Prevention, fed by obstacle data: "obstacle at this angle, this far away". This second
+# segment carries exactly that, from the CV node to the bridge, which forwards it as a
+# MAVLink OBSTACLE_DISTANCE message. PX4 then brakes the pilot's stick input.
 #
 # Same seqlock scheme as the command segment, separate segment (``j10_cv_obstacles``) so
 # neither contract's layout moves when the other changes.

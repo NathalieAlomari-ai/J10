@@ -1,4 +1,5 @@
-"""The MAVLink bridge: Serial UART <-> CUAV V7 Nano, fed by the shared-memory adapter.
+"""The MAVLink bridge: Pi <-> JN-10's PX4 flight controller (CUAV V7 Nano), fed by the
+shared-memory adapter.
 
 Responsibilities, and nothing else (see module docstring in ``__init__.py``):
 
@@ -11,9 +12,13 @@ Responsibilities, and nothing else (see module docstring in ``__init__.py``):
      gone quiet — send zero velocity (hover) instead. This is the failsafe path and it is
      the default: everything else has to actively earn a non-zero setpoint.
   5. Braking under RC: forward the CV node's obstacle scan as ``OBSTACLE_DISTANCE``, which
-     ArduPilot's obstacle avoidance acts on in the pilot's modes. A missing or stale scan
-     is sent as "obstacle right ahead" (can't see means don't advance), and every change
-     in what's braking the drone goes to the ground station as a ``STATUSTEXT``.
+     PX4's Collision Prevention acts on in Position mode (``CP_DIST`` > 0). A missing or
+     stale scan is sent as "obstacle right ahead" (can't see means don't advance), and
+     every change in what's braking the drone goes to the ground station as a
+     ``STATUSTEXT`` (PX4 republishes it to every GCS link because it comes from the
+     same system ID).
+  6. On connect, read the PX4 parameters this setup depends on and log anything that
+     would silently break it (see ``_check_px4_params``).
 
 References for every MAVLink message/enum/bitmask used below are in ``README.md``.
 """
@@ -21,6 +26,7 @@ References for every MAVLink message/enum/bitmask used below are in ``README.md`
 from __future__ import annotations
 
 import logging
+import struct
 import threading
 import time
 from dataclasses import dataclass
@@ -30,6 +36,10 @@ from j10_shm_protocol import NO_DATA_CM, OBSTACLE_BINS, REASON_TEXT, CVCommandRe
 from pymavlink import mavutil
 
 from .config import BridgeConfig
+
+# PX4 settings the RC brake depends on: (param, check, what goes wrong otherwise).
+# CBRK_USB_CHK is only checked when the bridge is on the FC's USB port.
+CBRK_USB_CHK_KEY = 197848
 
 log = logging.getLogger("j10.mavlink_bridge")
 
@@ -42,10 +52,9 @@ log = logging.getLogger("j10.mavlink_bridge")
 # use vx/vy/vz and yaw_rate. That's every "ignore" bit EXCEPT VX/VY/VZ_IGNORE and
 # YAW_RATE_IGNORE:
 #   X|Y|Z|AX|AY|AZ|YAW = 1+2+4+64+128+256+1024 = 1479 = 0x5C7 = 0b0000010111000111
-# This matches the "Velocity + yaw rate" row of the ArduPilot wiki's Guided-mode
-# SET_POSITION_TARGET_LOCAL_NED bitmask table — verify it against the current page before
-# first flight (see README references; this constant is worth re-deriving from the enum
-# above rather than trusting a copied bit string, which is exactly how it's written here).
+# PX4 only acts on these setpoints in OFFBOARD mode (and only after they've been streaming
+# for a moment); in Position/Altitude/Stabilized they are ignored. PX4's mavlink receiver
+# accepts MAV_FRAME_BODY_NED with this mask (velocity + yaw rate).
 _POSITION_TARGET_TYPEMASK_VELOCITY_AND_YAW_RATE = 0b0000_0101_1100_0111  # 1479 / 0x5C7
 
 
@@ -100,6 +109,9 @@ class MavlinkBridge:
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self._link_lock = threading.Lock()
+        self._autopilot: Optional[int] = None
+        self._params_checked = False
+        self._offboard_requested = False
 
     # -- connection lifecycle -----------------------------------------------------------
 
@@ -116,35 +128,124 @@ class MavlinkBridge:
             source_system=self.config.mavlink_source_system,
             source_component=self.config.mavlink_source_component,
         )
-        msg = self._master.wait_heartbeat(timeout=heartbeat_timeout_s)
+        msg = self._wait_autopilot_heartbeat(heartbeat_timeout_s)
         if msg is None:
             raise TimeoutError(
                 f"no HEARTBEAT from flight controller within {heartbeat_timeout_s}s "
                 f"on {self.config.serial_port} — check wiring/baud (see README)"
             )
+        # pymavlink's own target tracking can latch onto whichever heartbeat came first;
+        # pin it to the autopilot.
+        self._master.target_system = msg.get_srcSystem()
+        self._master.target_component = msg.get_srcComponent()
         self._last_fc_heartbeat_mono = time.monotonic()
         log.info(
             "FC HEARTBEAT received: system=%d component=%d type=%d autopilot=%d",
             self._master.target_system, self._master.target_component,
             msg.type, msg.autopilot,
         )
-        if self.config.auto_request_guided_mode:
-            self._request_guided_mode()
+        self._autopilot = msg.autopilot
+        if msg.autopilot != mavutil.mavlink.MAV_AUTOPILOT_PX4:
+            log.warning("flight controller is not PX4 (autopilot=%d): this branch is set up "
+                        "for PX4 (docs/fc_setup.md)", msg.autopilot)
+        if self._master.target_system != self.config.mavlink_source_system:
+            log.warning("bridge system ID %d != FC system ID %d: PX4 won't pass the brake "
+                        "messages on to the ground station. Set J10_BRIDGE_MAVLINK_SOURCE_SYSTEM=%d",
+                        self.config.mavlink_source_system, self._master.target_system,
+                        self._master.target_system)
+        if not self._params_checked and msg.autopilot == mavutil.mavlink.MAV_AUTOPILOT_PX4:
+            # First connect only: on a reconnect the rx thread is running and would eat
+            # the PARAM_VALUE replies.
+            self._params_checked = True
+            self._check_px4_params()
 
-    def _request_guided_mode(self) -> None:
-        # Off by default (see config.auto_request_guided_mode docstring): mode changes are
-        # left to the human on the ELRS transmitter unless explicitly opted in.
+    def _wait_autopilot_heartbeat(self, timeout_s: float):
+        """The FC's own HEARTBEAT. PX4 forwards other systems' heartbeats (the ground
+        station's, over PW-LINK) to the companion link, and taking one of those as the FC
+        would point every command and the link watchdog at the wrong system."""
         assert self._master is not None
-        log.warning("auto_request_guided_mode=True — requesting GUIDED mode")
-        mode_id = self._master.mode_mapping().get("GUIDED")
-        if mode_id is None:
-            log.error("flight stack does not expose a GUIDED mode mapping; skipping")
+        end = time.monotonic() + timeout_s
+        while time.monotonic() < end:
+            msg = self._master.recv_match(type="HEARTBEAT", blocking=True,
+                                          timeout=max(0.05, end - time.monotonic()))
+            if msg is None:
+                continue
+            if (msg.autopilot != mavutil.mavlink.MAV_AUTOPILOT_INVALID
+                    and msg.type not in (mavutil.mavlink.MAV_TYPE_GCS,
+                                         mavutil.mavlink.MAV_TYPE_ONBOARD_CONTROLLER)):
+                return msg
+        return None
+
+    # -- PX4 setup check ----------------------------------------------------------------------
+
+    def _read_param(self, name: str, timeout_s: float = 1.5) -> Optional[float]:
+        """One PARAM_REQUEST_READ, before the rx thread starts. PX4 sends integer params
+        byte-for-byte in the float field (MAV_PARAM_TYPE_INT32), so decode those."""
+        assert self._master is not None
+        for _ in range(2):
+            self._master.mav.param_request_read_send(
+                self._master.target_system, self._master.target_component, name.encode(), -1)
+            end = time.monotonic() + timeout_s
+            while time.monotonic() < end:
+                msg = self._master.recv_match(type="PARAM_VALUE", blocking=True,
+                                              timeout=max(0.05, end - time.monotonic()))
+                if msg is None:
+                    break
+                pid = msg.param_id if isinstance(msg.param_id, str) else msg.param_id.decode()
+                if pid.rstrip("\x00") != name:
+                    continue
+                if msg.param_type == mavutil.mavlink.MAV_PARAM_TYPE_INT32:
+                    return float(struct.unpack("<i", struct.pack("<f", msg.param_value))[0])
+                return float(msg.param_value)
+        return None
+
+    def _check_px4_params(self) -> list[str]:
+        """Log the PX4 settings that would make the RC brake silently do nothing. Returns
+        the problems found (also used by the tests). Never changes anything on the FC."""
+        problems: list[str] = []
+        cp_dist = self._read_param("CP_DIST")
+        if cp_dist is None:
+            log.warning("couldn't read CP_DIST from the FC: check docs/fc_setup.md by hand")
+            return problems
+        hold_at = self.config.obstacle_failsafe_distance_m
+        if cp_dist <= 0:
+            problems.append(f"CP_DIST={cp_dist:g}: Collision Prevention is OFF, the RC brake "
+                            f"does nothing. Set CP_DIST={hold_at + 0.1:g} (docs/fc_setup.md)")
+        elif not hold_at < cp_dist <= hold_at + 0.2:
+            # PX4 lets the drone creep toward an obstacle reported exactly at CP_DIST, and
+            # pushes it back from one well inside. "Can't see" is reported at hold_at, so
+            # CP_DIST just above it is what makes "can't see" hold the drone in place.
+            problems.append(f"CP_DIST={cp_dist:g}: \"can't see\" is reported at {hold_at:g} m, "
+                            f"so set CP_DIST={hold_at + 0.1:g} (a little more) or a covered "
+                            f"camera won't hold the drone")
+        go_no_data = self._read_param("CP_GO_NO_DATA")
+        if go_no_data is not None and go_no_data < 1:
+            problems.append("CP_GO_NO_DATA=0: the camera only sees ahead, so PX4 will also "
+                            "refuse to fly sideways/backward. Set CP_GO_NO_DATA=1")
+        if "ttyACM" in self.config.serial_port:
+            usb = self._read_param("CBRK_USB_CHK")
+            if usb is not None and int(usb) != CBRK_USB_CHK_KEY:
+                problems.append("on the FC's USB port: PX4 refuses to arm while USB is "
+                                "connected. Bench tests are fine; to fly, use TELEM2 "
+                                "(docs/fc_setup.md) or set CBRK_USB_CHK=197848")
+        for p in problems:
+            log.warning("PX4 setup: %s", p)
+        if not problems:
+            log.info("PX4 setup OK: CP_DIST=%g (Collision Prevention on)", cp_dist)
+        return problems
+
+    def _maybe_request_offboard(self) -> None:
+        # Off by default (see config.auto_request_offboard_mode): mode changes are left to
+        # the human on the transmitter unless explicitly opted in. PX4 only accepts
+        # OFFBOARD once setpoints are already streaming, so this runs from the loop.
+        if self._offboard_requested or self._master is None:
             return
-        self._master.mav.set_mode_send(
-            self._master.target_system,
-            mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
-            mode_id,
-        )
+        self._offboard_requested = True
+        log.warning("auto_request_offboard_mode=True — requesting OFFBOARD mode")
+        try:
+            self._master.set_mode("OFFBOARD")
+        except Exception:  # noqa: BLE001
+            log.exception("OFFBOARD request failed")
 
     # -- run loop -------------------------------------------------------------------------
 
@@ -326,6 +427,7 @@ class MavlinkBridge:
         last_failsafe_reason = None
         next_tick = time.monotonic()
         overrun_warned_at = 0.0
+        stream_started = time.monotonic()
         while not self._stop.is_set():
             sp = self._compute_setpoint()
             try:
@@ -338,9 +440,13 @@ class MavlinkBridge:
                     self._send_obstacles(self._compute_obstacles())
                 except Exception:
                     # A broken link already reconnects above; this is anything else, and it
-                    # mustn't cost the setpoint stream. ArduPilot drops proximity data
-                    # 0.5 s after the last message.
+                    # mustn't cost the setpoint stream. PX4 drops obstacle data 0.5 s after
+                    # the last message (RANGE_STREAM_TIMEOUT_US) and then won't move.
                     log.exception("failed to send obstacle report")
+
+            if (self.config.auto_request_offboard_mode and not self._offboard_requested
+                    and time.monotonic() - stream_started > 1.0):
+                self._maybe_request_offboard()
 
             if sp.failsafe and sp.reason != last_failsafe_reason:
                 log.warning("failsafe hover engaged: %s", sp.reason)

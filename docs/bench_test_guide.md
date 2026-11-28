@@ -226,8 +226,11 @@ unless you overrode `J10_BRIDGE_SHM_NAME` / `J10_CV_SHM_NAME`).
 The one thing that must be true before this stack is trusted near a real airframe:
 
 1. With both terminals running and Terminal 2 showing `failsafe cleared, ...`,
-   **`Ctrl-C` Terminal 1** (the CV node).
-2. Within `cv_stale_timeout_s` of that (default **250 ms**), Terminal 2 must log:
+   **`Ctrl-C` Terminal 1** (the CV node). A clean shutdown marks its last command
+   invalid, so Terminal 2 logs `failsafe hover engaged: CV command marked invalid`.
+2. Restart Terminal 1, then simulate a **crash** instead, which can't leave that marker:
+   `pkill -9 -f j10-cv-node` from a third terminal. Within `cv_stale_timeout_s`
+   (default **250 ms**), Terminal 2 must log
    `failsafe hover engaged: CV command stale (... ms > 250 ms)`.
 3. Restart Terminal 1. Confirm Terminal 2 logs `failsafe cleared, ...` again on its own,
    with no restart needed on the bridge side.

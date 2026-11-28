@@ -149,6 +149,17 @@ else
 fi
 ok "all three packages installed"
 
+info "4. zxing-cpp -- the barcode / QR / Data Matrix reader for j10-scan (optional)"
+# Prebuilt for 64-bit Raspberry Pi OS. On a 32-bit OS pip would try to compile it, which
+# a Pi Zero 2W can't do in reasonable time -- so only take a prebuilt wheel, and carry
+# on without it if there isn't one (j10-scan then falls back to OpenCV: no Data Matrix).
+if pip install --quiet --only-binary=:all: "zxing-cpp>=2.2"; then
+  ok "zxing-cpp installed"
+else
+  warn "no prebuilt zxing-cpp for this board ($(uname -m)); j10-scan will use OpenCV and"
+  warn "can't read Data Matrix codes. A 64-bit Raspberry Pi OS (aarch64) fixes this."
+fi
+
 # -- 4. sanity check ---------------------------------------------------------------------
 if [[ "$DO_TESTS" -eq 1 ]]; then
   header "4/4 -- running the test suite (no camera, no serial port, no hardware needed)"
@@ -193,6 +204,13 @@ Watch Terminal 2's log for:
 To deliberately test the failsafe (do this before anything flies): Ctrl-C Terminal 1
 and confirm Terminal 2 logs "failsafe hover engaged: CV command stale (...)" within
 about 250ms.
+
+${BOLD}Product scanning${RESET} (separate from the above; no bridge needed):
+
+    j10-scan picamera2 --products products.csv --log scans.jsonl --save-dir scans/
+
+Prints one line per product read (EXPIRED / EXPIRING / OK / NO DATE). See
+companion/cv_node/README.md "Product scanning".
 
 Full docs: companion/README.md and companion/cv_node/README.md.
 EOF

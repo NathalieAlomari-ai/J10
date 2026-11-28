@@ -5,7 +5,8 @@ for tests that needs neither a camera nor a camera library installed.
 
 from __future__ import annotations
 
-from typing import Optional, Protocol, Sequence
+from pathlib import Path
+from typing import Iterator, Optional, Protocol, Sequence
 
 import cv2
 import numpy as np
@@ -36,7 +37,7 @@ class PiCamera2Source:
     everywhere else; only actually *constructing* this class requires the real hardware.
     """
 
-    def __init__(self, width: int, height: int):
+    def __init__(self, width: int, height: int, autofocus: bool = False):
         from picamera2 import Picamera2  # noqa: PLC0415 — see class docstring
 
         self._picam2 = Picamera2()
@@ -45,6 +46,13 @@ class PiCamera2Source:
         )
         self._picam2.configure(video_config)
         self._picam2.start()
+        if autofocus:
+            # Camera Module 3 only. Its lens otherwise sits at a fixed focus, and a label
+            # 30 cm away comes out too soft to decode. Off for navigation, where refocusing
+            # would only add lag and the edges it needs don't have to be sharp.
+            from libcamera import controls  # noqa: PLC0415 — ships with picamera2
+
+            self._picam2.set_controls({"AfMode": controls.AfModeEnum.Continuous})
 
     def read(self) -> Optional["np.ndarray"]:
         # libcamera names formats by packed-word order, so "RGB888" arrives in memory
@@ -99,6 +107,39 @@ class SyntheticFrameSource:
 
     def close(self) -> None:
         pass
+
+
+_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp"}
+
+
+def frames_from(source: str, width: int, height: int, autofocus: bool = False) -> Iterator["np.ndarray"]:
+    """Frames for the command-line tools (``j10-detect``, ``j10-scan``): ``"picamera2"``
+    for the Pi camera, an image file (one frame), a video file, or a webcam index."""
+    if source == "picamera2":
+        camera = PiCamera2Source(width, height, autofocus=autofocus)
+        try:
+            while True:
+                yield camera.read()
+        finally:
+            camera.close()
+    elif Path(source).suffix.lower() in _IMAGE_SUFFIXES:
+        image = cv2.imread(source)
+        if image is None:
+            raise SystemExit(f"could not read image {source}")
+        yield image
+    else:
+        # A video file path, or a bare number for a webcam index.
+        capture = cv2.VideoCapture(int(source) if source.isdigit() else source)
+        if not capture.isOpened():
+            raise SystemExit(f"could not open {source}")
+        try:
+            while True:
+                ok, frame = capture.read()
+                if not ok:
+                    return
+                yield frame
+        finally:
+            capture.release()
 
 
 def create_frame_source(config: CVNodeConfig) -> FrameSource:

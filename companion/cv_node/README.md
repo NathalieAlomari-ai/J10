@@ -157,6 +157,72 @@ and run the services directly under systemd. Docker is the wrong trade on this b
 daemon alone takes a meaningful share of 512 MB, and it complicates camera (`libcamera`)
 and UART access for no benefit a venv doesn't already give.
 
+## Product scanning
+
+The end goal for the CV in a warehouse: fly past the shelves, read the code on each
+product, and say which are expired. `j10-scan` is that, as a standalone tool for now. It
+doesn't steer and doesn't touch the bridge, so it runs alongside `j10-cv-node` or on its
+own while the pilot flies by RC.
+
+```bash
+pip install zxing-cpp          # once; test1.sh does this
+j10-scan picamera2 --products products.csv --log scans.jsonl --save-dir scans/
+```
+
+```
+EXPIRED   Orange juice  exp 2025-01-01 (-696 d)  batch AB123  [DataMatrix]
+OK        Milk 1L  exp 2027-03-01 (+93 d)  [EAN13]
+NO DATE   SHELF-A3  no expiry date  [QRCode]
+```
+
+**No neural network.** Barcode decoding is classic computer vision (find the code's
+finder pattern, sample it, check its error correction), so it's light enough for the Pi
+Zero 2W and a code that decodes is practically never misread. About 30 ms per 1280x720
+frame on a laptop; expect roughly 10x that on the Pi. Measure it: the last line of
+`j10-scan` gives the median.
+
+### What it reads
+
+| Code | Where the expiry comes from |
+|---|---|
+| **Data Matrix / QR** (the small square code), GS1 | **Inside the code** (GS1 AI 17, or AI 15 best-before). Nothing else needed |
+| **EAN-13 / UPC** (striped retail barcode) | Only a product number. The expiry comes from the product list |
+| Anything else (Code 128, QR with a URL...) | The product list, matched by the code's text |
+
+GS1 is the standard behind these codes: `(01)09501101530003(17)261031(10)AB123` is
+product 09501101530003, expiring 2026-10-31, batch AB123. Parsing is in `gs1.py`; the
+expired / expiring / ok decision in `inventory.py`. The date inside the code wins over
+the list, because it's the date of that item's batch.
+
+### The product list
+
+A CSV, as Excel saves it:
+
+```csv
+code,name,expiry
+5901234123457,Milk 1L,2027-03-01
+9501101530003,Orange juice,
+```
+
+`expiry` (YYYY-MM-DD) may be blank when the codes carry it. `code` can be written with
+or without leading zeros: an EAN-13 in the list matches the same product read from a
+14-digit GS1 code.
+
+### Options worth knowing
+
+| Option | Default | |
+|---|---|---|
+| `--warn-days` | 30 | "expiring soon" this many days ahead |
+| `--repeat-s` | 10 | The same code in view for many frames is one report; it's reported again only after this long out of view |
+| `--width` / `--height` | 1280 x 720 | Higher reads smaller or farther codes, slower. Codes need ~2 pixels per module |
+| `--no-autofocus` | off | Autofocus is on: Camera Module 3's lens is otherwise fixed, and a label 30 cm away comes out too soft |
+| `--backend` | auto | `zxing` or `opencv`. Without zxing-cpp it falls back to OpenCV, which **can't read Data Matrix** |
+
+`--log` appends one JSON object per line (`status`, `expiry`, `days_left`,
+`product_id`, `name`, `batch`, ...), flushed per report: this is what a dashboard
+reads. zxing-cpp ships prebuilt for **64-bit** Raspberry Pi OS only; `uname -m` should
+say `aarch64`.
+
 ## Layout
 
 ```
@@ -174,6 +240,10 @@ cv_node/
 │   ├── detection_output.py      # DetectionPublisher — log, status JSON, snapshots
 │   ├── detect_cli.py            # `j10-detect` — run the detector by itself
 │   ├── fetch_model.py           # `j10-fetch-model` — download the model into models/
+│   ├── barcode_reader.py        # Barcode / ZXingReader / OpenCVReader — decode product codes
+│   ├── gs1.py                   # parse_gs1 — product ID, batch, expiry out of a GS1 code
+│   ├── inventory.py             # check_product — expired / expiring soon / ok
+│   ├── scan_cli.py              # `j10-scan` — read products, report, log for a dashboard
 │   └── __main__.py              # `j10-cv-node` console script
 └── tests/                       # pytest — no camera or hardware required
 ```

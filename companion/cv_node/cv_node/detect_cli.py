@@ -12,46 +12,15 @@ import argparse
 import logging
 import sys
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Optional
 
 import cv2
-import numpy as np
 
-from .camera import PiCamera2Source
+from .camera import frames_from
 from .config import CVNodeConfig
 from .detection import create_detector
 from .detection_output import annotate
 from .detection_worker import DetectionWorker
-
-_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp"}
-
-
-def _frames(source: str, config: CVNodeConfig) -> Iterator["np.ndarray"]:
-    if source == "picamera2":
-        camera = PiCamera2Source(config.frame_width, config.frame_height)
-        try:
-            while True:
-                yield camera.read()
-        finally:
-            camera.close()
-    elif Path(source).suffix.lower() in _IMAGE_SUFFIXES:
-        image = cv2.imread(source)
-        if image is None:
-            raise SystemExit(f"could not read image {source}")
-        yield image
-    else:
-        # A video file path, or a bare number for a webcam index.
-        capture = cv2.VideoCapture(int(source) if source.isdigit() else source)
-        if not capture.isOpened():
-            raise SystemExit(f"could not open {source}")
-        try:
-            while True:
-                ok, frame = capture.read()
-                if not ok:
-                    return
-                yield frame
-        finally:
-            capture.release()
 
 
 def main() -> int:
@@ -71,7 +40,7 @@ def main() -> int:
     timings: list[float] = []
     frames_with_hits = 0
     last_temp: Optional[float] = None
-    for i, frame in enumerate(_frames(args.source, config)):
+    for i, frame in enumerate(frames_from(args.source, config.frame_width, config.frame_height)):
         if i % args.every:
             continue
         result = worker.process(frame)

@@ -119,6 +119,31 @@ class CVNodeConfig:
     # Several inference periods of slack at the 2 Hz ceiling.
     detect_max_result_age_s: float = 1.5
 
+    # --- braking while the pilot flies by RC (see proximity.py) ---------------------------
+    # Writes what the camera sees ahead as distances to a second shared-memory segment;
+    # the bridge forwards them to ArduPilot, whose obstacle avoidance brakes the pilot's
+    # stick input in Loiter. Needs the FC set up for it: README "Braking under RC".
+    rc_brake_enabled: bool = True
+    obstacle_shm_name: str = "j10_cv_obstacles"
+    # The camera's field of view as cv_node captures it. Camera Module 3 (standard lens)
+    # sees 66 x 41 deg at 16:9; the 4:3 frame cv_node asks for keeps the full height and
+    # crops the sides, leaving about 53 deg across. Check it on the real camera (README).
+    camera_hfov_deg: float = 53.0
+    camera_vfov_deg: float = 41.0
+    # Width of one direction "bin". Narrower is more precise, but a person's box has to
+    # cover a bin to register.
+    proximity_bin_deg: float = 4.0
+    # Nothing is reported beyond this: a person estimated farther away is "clear".
+    proximity_max_m: float = 10.0
+    # Where "can't see" / "blocked" / "person check unavailable" are reported. Must equal
+    # the FC's AVOID_MARGIN: an obstacle at the margin holds the drone where it is.
+    brake_distance_m: float = 1.5
+    # Person size for estimating distance from a box (see proximity.py). Someone shorter
+    # than this (seated, a child) reads as farther than they are, so the drone brakes
+    # later for them: lower person_height_m if that matters more than early braking.
+    person_height_m: float = 1.7
+    person_width_m: float = 0.45
+
     log_level: str = "INFO"
 
     @classmethod

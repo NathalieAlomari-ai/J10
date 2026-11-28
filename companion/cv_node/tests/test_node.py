@@ -17,6 +17,19 @@ from cv_node.node import CVNode
 
 
 @dataclass
+class FakeObstacleWriter:
+    scans: list = field(default_factory=list)
+    closed: bool = False
+
+    def write(self, angle_offset_deg, increment_deg, min_distance_cm, max_distance_cm,
+              distances_cm, reason=0):
+        self.scans.append((tuple(distances_cm), reason))
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@dataclass
 class FakeWriter:
     calls: List[Tuple[float, float, float, float, bool]] = field(default_factory=list)
     closed: bool = False
@@ -44,7 +57,7 @@ def make_node(frames, **config_overrides) -> tuple[CVNode, FakeWriter]:
     config = CVNodeConfig(write_rate_hz=1000.0, roi_top_frac=0.0, roi_bottom_frac=1.0, **config_overrides)
     writer = FakeWriter()
     source = SyntheticFrameSource(frames)
-    node = CVNode(config, frame_source=source, writer=writer)
+    node = CVNode(config, frame_source=source, writer=writer, obstacle_writer=FakeObstacleWriter())
     return node, writer
 
 
@@ -192,7 +205,7 @@ def make_detecting_node(latest, **config_overrides):
     config = CVNodeConfig(write_rate_hz=1000.0, roi_top_frac=0.0, roi_bottom_frac=1.0, **config_overrides)
     writer = FakeWriter()
     node = CVNode(config, frame_source=SyntheticFrameSource([_corridor_frame()]), writer=writer,
-                  detection_worker=worker)
+                  detection_worker=worker, obstacle_writer=FakeObstacleWriter())
     return node, writer, worker
 
 
@@ -233,7 +246,7 @@ def test_color_frames_feed_the_detector_and_still_produce_a_command():
     config = CVNodeConfig(write_rate_hz=1000.0)
     writer = FakeWriter()
     node = CVNode(config, frame_source=SyntheticFrameSource([color]), writer=writer,
-                  detection_worker=worker)
+                  detection_worker=worker, obstacle_writer=FakeObstacleWriter())
 
     node.run(max_iterations=3)
     node.close()
@@ -254,4 +267,48 @@ def test_enabling_detection_without_a_model_fails_at_startup(tmp_path):
     config = CVNodeConfig(detect_enabled=True, detect_model_path=str(tmp_path / "missing.tflite"),
                           detect_labels_path=str(tmp_path / "labelmap.txt"))
     with pytest.raises(FileNotFoundError):
-        CVNode(config, frame_source=SyntheticFrameSource([_blank_frame()]), writer=FakeWriter())
+        CVNode(config, frame_source=SyntheticFrameSource([_blank_frame()]), writer=FakeWriter(),
+               obstacle_writer=FakeObstacleWriter())
+
+
+# -- braking under RC: the obstacle scan for the bridge --------------------------------------
+
+from j10_shm_protocol import REASON_CLEAR, REASON_FEATURELESS, REASON_PERSON  # noqa: E402
+
+
+def test_every_tick_writes_an_obstacle_scan_alongside_the_command():
+    node, writer = make_node([_corridor_frame()])
+    node.run(max_iterations=3)
+    scans = node.obstacle_writer.scans
+    assert len(scans) == 3
+    assert scans[-1][1] == REASON_CLEAR
+
+
+def test_blank_view_is_reported_to_the_fc_as_an_obstacle_at_the_margin():
+    node, _ = make_node([_blank_frame()])
+    node.run(max_iterations=1)
+    distances, reason = node.obstacle_writer.scans[-1]
+    assert reason == REASON_FEATURELESS
+    assert set(distances[:node.proximity.bins]) == {150}
+
+
+def test_person_ahead_is_reported_to_the_fc_with_a_distance():
+    node, _, _ = make_detecting_node(_fresh_result(_person_ahead()))
+    node.run(max_iterations=1)
+    distances, reason = node.obstacle_writer.scans[-1]
+    assert reason == REASON_PERSON
+    assert 150 < min(distances) < 400  # a person filling 70% of the frame: ~3.2 m
+
+
+def test_rc_brake_can_be_turned_off():
+    config = CVNodeConfig(rc_brake_enabled=False)
+    node = CVNode(config, frame_source=SyntheticFrameSource([_corridor_frame()]), writer=FakeWriter())
+    assert node.proximity is None and node.obstacle_writer is None
+    node.run(max_iterations=1)  # still flies on velocity commands alone
+
+
+def test_close_closes_the_obstacle_segment_too():
+    node, _ = make_node([_corridor_frame()])
+    node.run(max_iterations=1)
+    node.close()
+    assert node.obstacle_writer.closed is True

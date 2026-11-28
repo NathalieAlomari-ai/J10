@@ -13,7 +13,7 @@ import time
 from typing import Optional
 
 import cv2
-from j10_shm_protocol import CVCommandWriter
+from j10_shm_protocol import REASON_TEXT, CVCommandWriter, ObstacleScanWriter
 
 from .camera import FrameSource, create_frame_source
 from .config import CVNodeConfig
@@ -22,6 +22,7 @@ from .detection_output import DetectionPublisher
 from .detection_worker import DetectionWorker
 from .obstacle_avoidance import compute_zone_edge_densities, decide
 from .person_guard import PersonGuard, path_zones
+from .proximity import ProximityBuilder
 from .smoothing import EmaSmoother
 
 log = logging.getLogger("j10.cv_node")
@@ -34,6 +35,7 @@ class CVNode:
         frame_source: Optional[FrameSource] = None,
         writer: Optional[CVCommandWriter] = None,
         detection_worker: Optional[DetectionWorker] = None,
+        obstacle_writer: Optional[ObstacleScanWriter] = None,
     ):
         self.config = config
         # Built first: with detection enabled, a missing model or runtime should fail
@@ -51,6 +53,13 @@ class CVNode:
         self._last_stop_reason: Optional[str] = None
         self.frame_source = frame_source or create_frame_source(config)
         self.writer = writer or CVCommandWriter(name=config.shm_name)
+        # Braking under RC: what's ahead, as distances, for the bridge to hand ArduPilot.
+        self.proximity = ProximityBuilder(config) if config.rc_brake_enabled else None
+        self.obstacle_writer = (
+            (obstacle_writer or ObstacleScanWriter(name=config.obstacle_shm_name))
+            if self.proximity is not None else None
+        )
+        self._last_brake_reason: Optional[int] = None
         self._vx_smoother = EmaSmoother(config.ema_alpha)
         self._yaw_smoother = EmaSmoother(config.ema_alpha)
         self._stop = False
@@ -106,13 +115,21 @@ class CVNode:
             log.exception("vision pipeline error; skipping this tick")
             return
 
+        now = time.monotonic()
+        detection = self.detection_worker.latest() if self.person_guard is not None else None
+        if self.proximity is not None:
+            try:
+                self._write_obstacles(decision, now, detection)
+            except Exception:
+                # Don't let it cost this tick's velocity command too. The scan going stale
+                # makes the bridge report "can't see" to the FC.
+                log.exception("obstacle scan error; skipping it this tick")
+
         stop_reason: Optional[str] = None
         if decision.blocked:
             stop_reason = f"obstacle avoidance: {decision.chosen_zone}"
         elif self.person_guard is not None:
-            stop_reason = self.person_guard.check(
-                self.detection_worker.latest(), time.monotonic(), path_zones(decision.chosen_zone)
-            )
+            stop_reason = self.person_guard.check(detection, now, path_zones(decision.chosen_zone))
 
         if stop_reason is not None:
             # Smoothing is for maneuvering, not for stopping: a stop lands on this command,
@@ -140,6 +157,18 @@ class CVNode:
             stop_reason, vx, yaw_rate,
         )
 
+    def _write_obstacles(self, decision, now: float, detection) -> None:
+        scan = self.proximity.build(decision, now, person_check=self.person_guard is not None,
+                                    detection=detection)
+        self.obstacle_writer.write(scan.angle_offset_deg, scan.increment_deg, scan.min_distance_cm,
+                                   scan.max_distance_cm, scan.distances_cm, scan.reason)
+        if scan.reason != self._last_brake_reason:
+            if scan.reason:
+                log.warning("RC brake: %s at %.1f m", REASON_TEXT[scan.reason], scan.nearest_m)
+            elif self._last_brake_reason is not None:
+                log.info("RC brake: path clear")
+            self._last_brake_reason = scan.reason
+
     def close(self) -> None:
         """Best-effort: mark the last command explicitly invalid before closing, so the
         bridge doesn't have to wait out the full staleness timeout to notice a clean
@@ -154,3 +183,7 @@ class CVNode:
             self.detection_worker.stop()
         self.frame_source.close()
         self.writer.close()
+        if self.obstacle_writer is not None:
+            # No "invalid" marker here: the bridge treats a scan that stops updating as
+            # "can't see" within obstacle_stale_timeout_s, which is the right answer.
+            self.obstacle_writer.close()

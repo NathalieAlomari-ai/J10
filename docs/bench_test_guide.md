@@ -263,7 +263,47 @@ A few more failure modes worth forcing while you're set up, from
 
 ---
 
-## 7. Troubleshooting
+## 7. Braking under RC
+
+How the pilot-assist braking works and the FC parameters it needs:
+`companion/cv_node/README.md` "Braking under RC". Set those parameters first.
+
+### On the bench (props off)
+
+The FC won't move anything with props off, but it shows what it's being told:
+
+1. Both services running (section 4). In Mission Planner, open the **Messages** tab and
+   the proximity view (Flight Data → right-click the map or HUD, or `Ctrl+F` →
+   **Proximity**, depending on the version).
+2. **Nothing in front of the camera**: Messages shows `JN10: path clear`; the proximity
+   view shows nothing ahead.
+3. **Cover the lens**: `JN10 brake: can't see (blank view)`, and the proximity view
+   shows an obstacle 1.5 m ahead, across the front.
+4. **With human detection on**: someone stands 3 m in front of the camera.
+   `JN10 brake: person ahead`, and an obstacle at roughly 3 m in their direction. Ask
+   them to step closer and to one side: the distance and direction should follow.
+5. **Ctrl-C the CV node**: within half a second, `JN10 brake: camera data stale`, and
+   the 1.5 m obstacle across the front. Restart it: back to `path clear`.
+
+If step 5 shows nothing ahead instead, **don't fly**: a dead camera would read as a
+clear path.
+
+### First flights (props on, Loiter, in this order)
+
+Only once the drone already holds position well in Loiter with the optical flow.
+Fly slowly toward each target, and stop pushing the stick the moment it brakes:
+
+| # | Target | Pass |
+|---|---|---|
+| 1 | A cardboard box | Stops ≥ 1 m short, 10 out of 10 runs |
+| 2 | A life-size printed photo of a person | The same, with human detection on |
+| 3 | A real person, behind a table or a net | The same |
+| 4 | An empty corridor, 5 minutes | No more than one brake with nothing there |
+
+Throughout: the pilot can always back away, and switching to **Stabilize** ends all
+braking. Have that ready on a switch before the first run.
+
+## 8. Troubleshooting
 
 | Symptom | Likely cause |
 |---|---|

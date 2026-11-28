@@ -94,3 +94,60 @@ def test_writer_survives_stale_segment_left_by_a_crashed_writer(shm_name):
         reader.close()
         second.close()
         second.unlink()
+
+
+# -- obstacle scan ---------------------------------------------------------------------------
+
+from j10_shm_protocol import (NO_DATA_CM, OBSTACLE_BINS, REASON_PERSON, ObstacleScanReader,  # noqa: E402
+                              ObstacleScanWriter)
+
+
+def test_obstacle_reader_returns_none_before_writer_exists(shm_name):
+    reader = ObstacleScanReader(name=shm_name)
+    assert reader.read() is None
+    reader.close()
+
+
+def test_obstacle_reader_returns_none_before_the_first_write(shm_name):
+    writer = ObstacleScanWriter(name=shm_name)
+    reader = ObstacleScanReader(name=shm_name)
+    try:
+        assert reader.read() is None  # created, never written: not a scan
+    finally:
+        reader.close()
+        writer.close()
+        writer.unlink()
+
+
+def test_obstacle_scan_round_trip_pads_unused_bins_with_no_data(shm_name):
+    writer = ObstacleScanWriter(name=shm_name)
+    reader = ObstacleScanReader(name=shm_name)
+    try:
+        writer.write(angle_offset_deg=-24.0, increment_deg=6.0, min_distance_cm=20,
+                     max_distance_cm=1000, distances_cm=[150, 1001, 1001], reason=REASON_PERSON)
+        scan = reader.read()
+        assert scan.angle_offset_deg == pytest.approx(-24.0)
+        assert scan.increment_deg == pytest.approx(6.0)
+        assert (scan.min_distance_cm, scan.max_distance_cm) == (20, 1000)
+        assert scan.reason == REASON_PERSON
+        assert len(scan.distances_cm) == OBSTACLE_BINS
+        assert scan.distances_cm[:3] == (150, 1001, 1001)
+        assert set(scan.distances_cm[3:]) == {NO_DATA_CM}
+        assert scan.age_s() < 1.0
+    finally:
+        reader.close()
+        writer.close()
+        writer.unlink()
+
+
+def test_obstacle_scan_keeps_the_frame_timestamp(shm_name):
+    writer = ObstacleScanWriter(name=shm_name)
+    reader = ObstacleScanReader(name=shm_name)
+    try:
+        frame_ns = time.monotonic_ns() - 2_000_000_000
+        writer.write(0.0, 6.0, 20, 1000, [100], timestamp_ns=frame_ns)
+        assert reader.read().age_s() >= 2.0
+    finally:
+        reader.close()
+        writer.close()
+        writer.unlink()

@@ -66,6 +66,28 @@ summarized:
   this stack first (`libcamera-hello` or equivalent) — if the camera doesn't work outside
   this software, it won't work inside it either.
 
+### If the UART can't be wired: two other ways to reach the FC
+
+The bridge passes `J10_BRIDGE_SERIAL_PORT` straight to pymavlink, so the link is chosen
+when it starts. No code change, just a different value:
+
+| Link | `J10_BRIDGE_SERIAL_PORT` | Use it for |
+|---|---|---|
+| UART (above) | `/dev/serial0` | Flight. The default |
+| **USB cable**: Pi's micro-USB **data** port (the one marked USB, not PWR) → FC's USB-C | `/dev/ttyACM0` | Flight. As dependable as the UART |
+| **WiFi through the PW-LINK**: the Pi joins the PW-LINK's WiFi network | `udpin:0.0.0.0:14550` (or `tcp:<PW-LINK IP>:<port>` if the PW-LINK is set to TCP) | **Bench tests only** |
+
+Why WiFi is bench-only: a WiFi dropout cuts the Pi off from the FC. With the Pi
+commanding in GUIDED, the bridge can't send its failsafe hover over a link that's down;
+with RC braking, the FC stops receiving obstacle data. The UART or USB cable doesn't
+drop out. The WiFi link is still the quickest way to bring the software up while the
+wiring is being sorted out.
+
+With WiFi, check the PW-LINK's settings page for whether it sends MAVLink over UDP or
+TCP, and on which port. The ground station (Mission Planner/QGroundControl) uses the same
+PW-LINK; if the Pi gets no `FC HEARTBEAT received`, close the ground station and try
+again in case the PW-LINK serves one client at a time.
+
 ---
 
 ## 2. Architecture / data flow

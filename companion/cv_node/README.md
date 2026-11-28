@@ -46,8 +46,7 @@ few edges, while a **distant but highly textured** floor or patterned carpet can
 patch away — it's why the BOM carries a TFmini-S and an MTF-01, and why the final safety
 envelope and failsafe live in `mavlink_bridge`, independent of this node, matching the
 project's standing rule that safety enforcement doesn't depend on the model/heuristic
-producing the command (see the top-level README "Safety" and
-`docs/ARCHITECTURE.md` §"Safety"). Treat this node's output as *a* signal, not *the*
+producing the command. Treat this node's output as *a* signal, not *the*
 signal, until it's fused with range data.
 
 What the "featureless" stop (step 6) covers, and what it doesn't:
@@ -390,9 +389,8 @@ space, they're reasonable starting points. In particular:
   real open hallway produces in your space; a false trip only stops the drone.
 - **`write_rate_hz`** (default `8.0`) is a target, not a measured number — profile Canny +
   blur at your actual `frame_width`/`frame_height` on the real Pi Zero 2W before trusting
-  it. It's deliberately well under `mavlink_bridge`'s 20 Hz setpoint rate, mirroring the
-  two-rate cascade already established for the PC-side architecture
-  (`docs/ARCHITECTURE.md` §2): the slow layer decides direction, the fast layer (the
+  it. It's deliberately well under `mavlink_bridge`'s 20 Hz setpoint rate, a two-rate
+  cascade: the slow layer decides direction, the fast layer (the
   bridge) guarantees the FC always has a fresh, bounded command regardless of how long a
   vision tick takes — including if this node stalls, in which case the bridge's own
   staleness failsafe takes over without this node having to do anything special.

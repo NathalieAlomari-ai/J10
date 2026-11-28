@@ -13,8 +13,8 @@
 #   ./test1.sh --skip-tests skip the pytest sanity check
 #
 # Safety: this script only sets up software. It never arms the vehicle, changes flight
-# mode, or touches the props. Read companion/README.md "Safety posture" and
-# docs/ARCHITECTURE.md before connecting a battery — props OFF for this.
+# mode, or touches the props. Read companion/README.md "Safety posture" before
+# connecting a battery — props OFF for this.
 
 set -euo pipefail
 

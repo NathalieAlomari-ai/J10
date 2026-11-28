@@ -1,20 +1,22 @@
 # JN-10: Indoor Inspection Drone
 
 JN-10 is a small indoor drone for warehouses. A pilot flies it by RC.
-**AI keeps it safe around people and finds expired products.**
+
+**AI makes JN-10 safe to fly near people in a warehouse, and turns each flight into an
+automatic inventory check that flags expired products on a dashboard.**
 
 > **Testing on the drone? Start here: [TESTING.md](TESTING.md)**
 
-## Goals
+## Main goals
 
 | Goal | What it does | Code | Tested on the drone |
 |---|---|---|---|
-| Bridge (Pi ↔ FC) | The Pi talks to the flight controller. If anything goes wrong, it tells it to stop | ✅ | ⏳ |
+| Bridge check (Pi ↔ FC) | The Pi talks to the flight controller. If anything goes wrong, it tells it to stop | ✅ | ⏳ |
 | Obstacle avoidance | Sees a wall or blocked path ahead and stops | ✅ | ⏳ |
 | Human detection | Sees a person ahead and stops | ✅ | ⏳ |
-| Braking with RC | While the pilot flies, the drone brakes by itself before a person or wall | ✅ | ⏳ |
-| Barcode + expiry | Reads product barcodes and says expired / expiring / OK | ✅ | ⏳ |
+| Barcode reading + expiry decision | Reads product barcodes and says expired / expiring / OK | ✅ | ⏳ |
 | Dashboard | Shows the products it read on a screen | ❌ | — |
+| Braking with RC | While the pilot flies, the drone brakes by itself before a person or wall | ✅ | ⏳ |
 
 ## How it works
 
@@ -57,7 +59,7 @@ cd J10
 | [`companion/cv_node/`](companion/cv_node/) | The camera program, human detection, RC brake, barcode reader |
 | `companion/j10_shm_protocol/` | How the camera program and the bridge share data |
 | [`docs/bench_test_guide.md`](docs/bench_test_guide.md) | The full technical test guide |
-| `src/`, [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | An older plan (ground PC + ROS 2). Not in use now |
+| [`docs/fc_setup.md`](docs/fc_setup.md) | Flight controller settings (indoor flight, RC brake) |
 
 Technical detail for developers: [`companion/README.md`](companion/README.md) (bridge,
 wiring) and [`companion/cv_node/README.md`](companion/cv_node/README.md) (camera, detection,

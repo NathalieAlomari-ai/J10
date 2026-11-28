@@ -154,6 +154,7 @@ This is what makes the drone brake when the pilot flies toward a person or a wal
 | `AVOID_BACKUP_SPD` | `0` |
 
 Write the parameters, then **reboot the FC**.
+Also check the indoor-flight settings in [`docs/fc_setup.md`](docs/fc_setup.md) (section 1).
 
 **5b. Test it.** Connect Mission Planner over the PW-LINK, as usual. Run `./run.sh bridge`
 in one window and `./run.sh camera` in another. In Mission Planner, watch the

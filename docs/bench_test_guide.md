@@ -7,9 +7,8 @@ packages' own READMEs first, though those are the deeper reference this guide
 summarizes: [`companion/README.md`](../companion/README.md) and
 [`companion/cv_node/README.md`](../companion/cv_node/README.md).
 
-This is PT1, not the PC-side VLA architecture in [`ARCHITECTURE.md`](ARCHITECTURE.md) —
-no ground-station PC, no ROS 2, CV-driven navigation running entirely on the Pi. See that
-doc's top-level scope note if it's unclear which track a given file belongs to.
+For the short, step-by-step version, see [`TESTING.md`](../TESTING.md). This guide is the
+full technical detail behind it.
 
 ---
 
@@ -18,7 +17,7 @@ doc's top-level scope note if it's unclear which track a given file belongs to.
 1. **Propellers OFF for the entire bench test.** Every step in this guide — including
    arming, if you get that far — is meant to be done with props physically removed. This
    mirrors the project's standing rule
-   ([top-level README](../README.md) "Safety", `ARCHITECTURE.md` Phase 6/7): bring up and
+   ([top-level README](../README.md) "Safety rules"): bring up and
    validate the failsafe path with props off before they ever go back on.
 2. **This software never arms the vehicle and never changes flight mode.**
    `mavlink_bridge` streams velocity setpoints unconditionally, but ArduPilot ignores
@@ -44,7 +43,7 @@ doc's top-level scope note if it's unclear which track a given file belongs to.
 | Raspberry Pi Camera Module 3 | `cv_node`'s only sensor input |
 | 5V/3A BEC | Powers the Pi. **Do not power the Pi from the FC's 5V rail** — separate supply, per `companion/README.md` "Wiring" |
 | ELRS receiver + handheld transmitter | Arming/mode authority — the human's, not the software's (see Safety §2 above) |
-| Micoair MTF-01 (optical flow + LiDAR), TFmini-S | Not exercised by this specific bench test (no arming, no GUIDED flight), but must be wired and configured per `ARCHITECTURE.md` §7 before any step past this guide — indoor EKF3 has no GPS to fall back on |
+| Micoair MTF-01 (optical flow + LiDAR), TFmini-S | Not exercised by this specific bench test (no arming, no GUIDED flight), but must be wired and configured per [`fc_setup.md`](fc_setup.md) before any step past this guide — indoor EKF3 has no GPS to fall back on |
 
 Airframe, motors, ESCs, props: physically present is fine, but **props stay off** — see
 Safety §1. Nothing in this guide needs the vehicle to actually be capable of flight.
@@ -118,8 +117,7 @@ Three independent processes, one contract between them:
 | Wire contract | `j10_shm_protocol` | — | 36-byte POSIX shared-memory segment, seqlock (no mutex), stdlib-only. Neither service depends on the other's package — only on this one. |
 | Control | `mavlink_bridge` | 20 Hz | Reads the latest command, clamps it to a conservative velocity envelope, streams it as MAVLink. **Fails to zero-velocity hover** the instant its input is missing, stale, invalid, or the FC link itself goes quiet. |
 
-Why two different rates: this mirrors the two-rate cascade already established for the
-PC-side architecture (`ARCHITECTURE.md` §2) — the slow layer (`cv_node`) decides
+Why two different rates: a two-rate cascade — the slow layer (`cv_node`) decides
 *direction*, the fast layer (`mavlink_bridge`) guarantees the FC always has a fresh,
 bounded command regardless of how long a vision tick takes, including if `cv_node` stalls
 or is killed outright. Neither process needs to know the other exists beyond the shared
@@ -237,11 +235,10 @@ The one thing that must be true before this stack is trusted near a real airfram
 
 If step 2 doesn't happen — if the bridge keeps streaming the CV node's last command
 instead of dropping to zero — **stop here and do not proceed to arming under any
-circumstances.** That's exactly the failure mode
-(`docs/ARCHITECTURE.md` "The fast layer's default output is zero velocity (hover), not
-'last command.' Repeating a stale command on loss of input is how offboard systems fly
-into walls.") this whole split exists to prevent, and it means something in the install
-or the wiring is wrong, not just untested.
+circumstances.** That's exactly the failure mode this whole split exists to prevent:
+the fast layer's default output is zero velocity (hover), never "last command", because
+repeating a stale command on loss of input is how offboard systems fly into walls. A failure
+here means something in the install or the wiring is wrong, not just untested.
 
 A few more failure modes worth forcing while you're set up, from
 `companion/README.md`/`companion/cv_node/README.md`:
@@ -327,8 +324,7 @@ braking. Have that ready on a switch before the first run.
   heuristic, its known limitation, tuning guidance.
 - [`companion/j10_shm_protocol/README.md`](../companion/j10_shm_protocol/README.md) — the
   shared-memory wire contract.
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — the separate PC-side VLA track this project also
-  contains; §7 has the EKF3/MTF-01 indoor GPS-denied configuration this bench test's
-  hardware assumes is already set up.
+- [`fc_setup.md`](fc_setup.md) — the flight controller parameters: EKF3/MTF-01 indoor
+  GPS-denied setup, and the RC brake.
 - [`../README.md`](../README.md) — top-level project scope and the two non-negotiable
   safety rules referenced throughout this guide.

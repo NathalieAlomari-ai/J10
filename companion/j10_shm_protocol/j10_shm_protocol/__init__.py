@@ -29,7 +29,7 @@ Concurrency: seqlock, not a mutex
 A named POSIX mutex/semaphore shared across independently-started processes needs an extra
 C-extension dependency (``posix_ipc`` or similar) that has no reason to exist on a Pi Zero
 2W for a 36-byte payload. Instead we use the same lock-free pattern the Linux kernel and
-DDS shared-memory transports (Cyclone DDS, iceoryx — see docs/ARCHITECTURE.md §4) use for
+DDS shared-memory transports (Cyclone DDS, iceoryx) use for
 exactly this shape of problem:
 
   * writer sets seq to odd *before* touching the payload, writes the payload, then sets

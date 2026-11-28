@@ -1,8 +1,4 @@
-# ROS 2 / colcon
 build/
-install/
-log/
-.colcon*
 
 # Python
 __pycache__/
@@ -10,12 +6,6 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
-
-# ROS bags
-*.bag
-*.db3
-*.mcap
-rosbag2_*/
 
 # Model weights — never commit checkpoints
 *.pt

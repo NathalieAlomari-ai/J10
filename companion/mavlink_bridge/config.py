@@ -38,8 +38,7 @@ class BridgeConfig:
     # 20 Hz gives a wide safety margin against that while staying cheap on a Pi Zero 2W.
     setpoint_rate_hz: float = 20.0
     heartbeat_rate_hz: float = 1.0
-    # MAV_FRAME_BODY_NED — body-relative velocity, consistent with the coordinate_frame
-    # already chosen for the PC-side bridge in docs/ARCHITECTURE.md §4/§5. Confirm this
+    # MAV_FRAME_BODY_NED — body-relative velocity. Confirm this
     # value (8) is still current for your ArduPilot version — see README references; some
     # ArduPilot releases prefer MAV_FRAME_BODY_OFFSET_NED (9) for velocity-only commands.
     coordinate_frame: int = 8  # MAV_FRAME_BODY_NED
@@ -76,7 +75,7 @@ class BridgeConfig:
     obstacle_failsafe_bin_deg: float = 4.0
 
     # --- Indoor PT1 velocity envelope (independent of whatever the CV node asks for) -----
-    # Conservative bench/tethered-testing limits per docs/ARCHITECTURE.md Phase 6/7. Raise
+    # Conservative bench/tethered-testing limits. Raise
     # only after each envelope has flown clean.
     max_horizontal_speed_mps: float = 0.6
     max_vertical_speed_mps: float = 0.4

@@ -32,9 +32,8 @@ class CVNodeConfig:
     frame_height: int = 240
 
     # --- vision loop rate ---------------------------------------------------------------
-    # Deliberately slower than mavlink_bridge's 20 Hz setpoint rate, mirroring the
-    # two-rate cascade already established for the PC-side architecture
-    # (docs/ARCHITECTURE.md §2): the slow layer decides *where to go*, the fast layer
+    # Deliberately slower than mavlink_bridge's 20 Hz setpoint rate, a two-rate
+    # cascade: the slow layer decides *where to go*, the fast layer
     # (the bridge) guarantees the FC always has a fresh, bounded command regardless of
     # how long a vision tick takes. If this node stalls or crashes, the bridge's own
     # staleness failsafe (cv_stale_timeout_s, default 250 ms) takes over — nothing here

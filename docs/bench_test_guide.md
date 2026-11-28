@@ -66,6 +66,28 @@ summarized:
   this stack first (`libcamera-hello` or equivalent) — if the camera doesn't work outside
   this software, it won't work inside it either.
 
+### If the UART can't be wired: two other ways to reach the FC
+
+The bridge passes `J10_BRIDGE_SERIAL_PORT` straight to pymavlink, so the link is chosen
+when it starts. No code change, just a different value:
+
+| Link | `J10_BRIDGE_SERIAL_PORT` | Use it for |
+|---|---|---|
+| UART (above) | `/dev/serial0` | Flight. The default |
+| **USB cable**: Pi's micro-USB **data** port (the one marked USB, not PWR) → FC's USB-C | `/dev/ttyACM0` | Flight. As dependable as the UART |
+| **WiFi through the PW-LINK**: the Pi joins the PW-LINK's WiFi network | `udpin:0.0.0.0:14550` (or `tcp:<PW-LINK IP>:<port>` if the PW-LINK is set to TCP) | **Bench tests only** |
+
+Why WiFi is bench-only: a WiFi dropout cuts the Pi off from the FC. With the Pi
+commanding in GUIDED, the bridge can't send its failsafe hover over a link that's down;
+with RC braking, the FC stops receiving obstacle data. The UART or USB cable doesn't
+drop out. The WiFi link is still the quickest way to bring the software up while the
+wiring is being sorted out.
+
+With WiFi, check the PW-LINK's settings page for whether it sends MAVLink over UDP or
+TCP, and on which port. The ground station (Mission Planner/QGroundControl) uses the same
+PW-LINK; if the Pi gets no `FC HEARTBEAT received`, close the ground station and try
+again in case the PW-LINK serves one client at a time.
+
 ---
 
 ## 2. Architecture / data flow
@@ -218,17 +240,26 @@ circumstances.** That's exactly the failure mode
 into walls.") this whole split exists to prevent, and it means something in the install
 or the wiring is wrong, not just untested.
 
-Two more failure modes worth forcing while you're set up, from
+A few more failure modes worth forcing while you're set up, from
 `companion/README.md`/`companion/cv_node/README.md`:
 
 - Unplug the FC's TX wire — Terminal 2 should log `failsafe hover engaged: FC link
   timeout` within `fc_link_timeout_s` (default 3s), independent of whether `cv_node` is
   still running.
-- Cover the camera lens or point it at a blank wall close-up — `cv_node` should log (at
-  `DEBUG`) `blocked=True`, and Terminal 2's commanded velocity should go to zero even
-  though the CV node is still alive and writing `valid=True` commands. This is the node
-  choosing to stop, not the bridge's failsafe — see `cv_node/README.md`'s "Known
-  limitation" section for what this heuristic can and can't be trusted to catch.
+- Cover the camera lens or point it at a blank wall close-up — `cv_node` should log
+  `stopping: obstacle avoidance: featureless`, and the commanded velocity should drop to
+  zero on the very next command (stops aren't smoothed), even though the CV node is still
+  alive and writing `valid=True` commands. This is the node choosing to stop, not the
+  bridge's failsafe — see `cv_node/README.md`'s "Known limitation" section for what this
+  heuristic can and can't be trusted to catch. Uncover the lens: `cv_node` logs
+  `path clear, moving again`, and the drone should ease back up to speed rather than jump.
+- **With human detection on** (`J10_CV_DETECT_ENABLED=1`, setup in `cv_node/README.md`
+  "Human detection"): have someone stand 2–3 m in front of the camera. `cv_node` should
+  log `stopping: person ahead` within about a second. Have them step out of view: it
+  should stay stopped about 2 s more, then log `path clear, moving again`. Someone standing
+  well off to one side should *not* stop it while it's flying straight. Right after
+  startup, expect `stopping: person check stale` until the first detection lands — the
+  drone doesn't move until the detector has looked.
 
 ---
 

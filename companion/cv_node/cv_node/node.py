@@ -12,11 +12,16 @@ import logging
 import time
 from typing import Optional
 
+import cv2
 from j10_shm_protocol import CVCommandWriter
 
 from .camera import FrameSource, create_frame_source
 from .config import CVNodeConfig
+from .detection import create_detector
+from .detection_output import DetectionPublisher
+from .detection_worker import DetectionWorker
 from .obstacle_avoidance import compute_zone_edge_densities, decide
+from .person_guard import PersonGuard, path_zones
 from .smoothing import EmaSmoother
 
 log = logging.getLogger("j10.cv_node")
@@ -28,13 +33,29 @@ class CVNode:
         config: CVNodeConfig,
         frame_source: Optional[FrameSource] = None,
         writer: Optional[CVCommandWriter] = None,
+        detection_worker: Optional[DetectionWorker] = None,
     ):
         self.config = config
+        # Built first: with detection enabled, a missing model or runtime should fail
+        # startup before the camera is opened or the shared-memory segment is created.
+        if detection_worker is None and config.detect_enabled:
+            detection_worker = DetectionWorker(
+                create_detector(config), config, sink=DetectionPublisher(config)
+            )
+        self.detection_worker = detection_worker
+        # Also before the camera: a person stop that can never fire (no "person" in
+        # detect_labels) is a startup error, not a silent no-op.
+        self.person_guard = (
+            PersonGuard(config) if detection_worker is not None and config.detect_person_stop else None
+        )
+        self._last_stop_reason: Optional[str] = None
         self.frame_source = frame_source or create_frame_source(config)
         self.writer = writer or CVCommandWriter(name=config.shm_name)
         self._vx_smoother = EmaSmoother(config.ema_alpha)
         self._yaw_smoother = EmaSmoother(config.ema_alpha)
         self._stop = False
+        if self.detection_worker is not None:
+            self.detection_worker.start()
 
     def stop(self) -> None:
         self._stop = True
@@ -72,21 +93,51 @@ class CVNode:
             log.warning("camera read failed; skipping this tick (bridge will fail safe on staleness)")
             return
 
+        # Hand the frame over and move on — detection runs on its own thread at its own
+        # (much slower) rate and must never hold up the command this tick has to write.
+        if self.detection_worker is not None:
+            self.detection_worker.submit(frame)
+
         try:
-            densities = compute_zone_edge_densities(frame, self.config)
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+            densities = compute_zone_edge_densities(gray, self.config)
             decision = decide(densities, self.config)
         except Exception:
             log.exception("vision pipeline error; skipping this tick")
             return
 
-        vx = self._vx_smoother.update(decision.vx)
-        yaw_rate = self._yaw_smoother.update(decision.yaw_rate)
-        self.writer.write(vx=vx, vy=decision.vy, vz=decision.vz, yaw_rate=yaw_rate, valid=True)
+        stop_reason: Optional[str] = None
+        if decision.blocked:
+            stop_reason = f"obstacle avoidance: {decision.chosen_zone}"
+        elif self.person_guard is not None:
+            stop_reason = self.person_guard.check(
+                self.detection_worker.latest(), time.monotonic(), path_zones(decision.chosen_zone)
+            )
+
+        if stop_reason is not None:
+            # Smoothing is for maneuvering, not for stopping: a stop lands on this command,
+            # and the smoothers restart from zero so the next move ramps up from the stop.
+            vx = self._vx_smoother.hold(0.0)
+            yaw_rate = self._yaw_smoother.hold(0.0)
+            vy = vz = 0.0
+        else:
+            vx = self._vx_smoother.update(decision.vx)
+            yaw_rate = self._yaw_smoother.update(decision.yaw_rate)
+            vy, vz = decision.vy, decision.vz
+        self.writer.write(vx=vx, vy=vy, vz=vz, yaw_rate=yaw_rate, valid=True)
+
+        if stop_reason != self._last_stop_reason:
+            # Once per change, not per tick: a stop held for 2 s would otherwise be 16 lines.
+            if stop_reason is not None:
+                log.warning("stopping: %s", stop_reason)
+            else:
+                log.info("path clear, moving again")
+            self._last_stop_reason = stop_reason
 
         log.debug(
-            "zone=%s blocked=%s densities=%s -> vx=%.2f yaw_rate=%.2f",
+            "zone=%s blocked=%s densities=%s stop=%s -> vx=%.2f yaw_rate=%.2f",
             decision.chosen_zone, decision.blocked, decision.densities.as_dict(),
-            vx, yaw_rate,
+            stop_reason, vx, yaw_rate,
         )
 
     def close(self) -> None:
@@ -99,5 +150,7 @@ class CVNode:
             self.writer.write(0.0, 0.0, 0.0, 0.0, valid=False)
         except Exception:
             log.exception("failed to write shutdown marker")
+        if self.detection_worker is not None:
+            self.detection_worker.stop()
         self.frame_source.close()
         self.writer.close()

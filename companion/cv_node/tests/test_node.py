@@ -2,6 +2,7 @@
 memory) and SyntheticFrameSource (no camera hardware). Mirrors the dependency-injection
 pattern mavlink_bridge's tests use for MavlinkBridge."""
 
+import time
 from dataclasses import dataclass, field
 from typing import List, Tuple
 
@@ -10,6 +11,8 @@ import pytest
 
 from cv_node.camera import SyntheticFrameSource
 from cv_node.config import CVNodeConfig
+from cv_node.detection import Detection
+from cv_node.detection_worker import DetectionResult
 from cv_node.node import CVNode
 
 
@@ -52,12 +55,54 @@ def test_run_writes_one_command_per_iteration():
     assert all(call[4] is True for call in writer.calls)  # valid=True on every real tick
 
 
-def test_blank_scene_commands_forward_center():
-    node, writer = make_node([_blank_frame()], clear_margin=0.0)
+def _corridor_frame() -> np.ndarray:
+    # Textured walls left and right, open center: what an actual clear hallway looks like
+    # to this heuristic. Unlike a blank frame, it has edges -- so it isn't "featureless".
+    frame = _blank_frame()
+    frame[:, 0:40] = _stripes()
+    frame[:, 80:120] = _stripes()
+    return frame
+
+
+def test_corridor_scene_commands_forward_center():
+    node, writer = make_node([_corridor_frame()])
     node.run(max_iterations=3)
     vx, vy, vz, yaw_rate, valid = writer.calls[-1]
     assert vx > 0.0
     assert yaw_rate == 0.0
+
+
+def test_blank_scene_stops_instead_of_flying_forward():
+    # A blank wall filling the view used to read as "center is clear" and fly into it.
+    node, writer = make_node([_blank_frame()])
+    node.run(max_iterations=3)
+    vx, vy, vz, yaw_rate, valid = writer.calls[-1]
+    assert (vx, vy, vz, yaw_rate) == (0.0, 0.0, 0.0, 0.0)
+    assert valid is True  # a deliberate stop by the node, not a failure for the bridge
+
+
+def test_stop_is_immediate_not_smoothed():
+    # Smoothing is for maneuvering. A stop must land on the very next command, not ease
+    # out over several ticks while the drone keeps closing on whatever triggered it.
+    node, writer = make_node([_corridor_frame()])
+    node.run(max_iterations=5)
+    assert writer.calls[-1][0] > 0.0  # cruising
+
+    node.frame_source = SyntheticFrameSource([_blank_frame()])
+    node.run(max_iterations=1)
+    assert writer.calls[-1][0] == 0.0
+    assert writer.calls[-1][3] == 0.0
+
+
+def test_resuming_after_a_stop_ramps_up_from_zero():
+    node, writer = make_node([_blank_frame()])
+    node.run(max_iterations=1)
+    assert writer.calls[-1][0] == 0.0
+
+    node.frame_source = SyntheticFrameSource([_corridor_frame()])
+    node.run(max_iterations=1)
+    resumed_vx = writer.calls[-1][0]
+    assert 0.0 < resumed_vx < node.config.cruise_vx_mps
 
 
 def test_camera_failure_skips_the_tick_without_crashing():
@@ -109,3 +154,104 @@ def test_stop_halts_the_loop():
     node.stop()
     node.run()  # would spin forever at max_iterations=None if stop() didn't take effect
     assert writer.calls == []
+
+
+# -- detection wiring -----------------------------------------------------------------------
+
+class FakeDetectionWorker:
+    def __init__(self, latest=None):
+        self.submitted = []
+        self.started = False
+        self.stopped = False
+        self._latest = latest
+
+    def start(self) -> None:
+        self.started = True
+
+    def submit(self, frame) -> None:
+        self.submitted.append(frame)
+
+    def latest(self):
+        return self._latest
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+def _fresh_result(*detections):
+    return DetectionResult(time.time(), tuple(detections), 50.0, 60.0, False,
+                           monotonic_time=time.monotonic())
+
+
+def _person_ahead():
+    return Detection("person", 0.9, 0.4, 0.2, 0.6, 0.9)  # center of frame, 70% of its height
+
+
+def make_detecting_node(latest, **config_overrides):
+    worker = FakeDetectionWorker(latest)
+    config = CVNodeConfig(write_rate_hz=1000.0, roi_top_frac=0.0, roi_bottom_frac=1.0, **config_overrides)
+    writer = FakeWriter()
+    node = CVNode(config, frame_source=SyntheticFrameSource([_corridor_frame()]), writer=writer,
+                  detection_worker=worker)
+    return node, writer, worker
+
+
+def test_person_ahead_stops_a_drone_that_would_otherwise_fly():
+    node, writer, _ = make_detecting_node(_fresh_result(_person_ahead()))
+    node.run(max_iterations=3)
+    assert all(call[0] == 0.0 and call[3] == 0.0 for call in writer.calls)
+    assert all(call[4] is True for call in writer.calls)  # a deliberate stop, not a failure
+
+
+def test_clear_detection_lets_the_drone_fly():
+    node, writer, _ = make_detecting_node(_fresh_result())
+    node.run(max_iterations=3)
+    assert writer.calls[-1][0] > 0.0
+
+
+def test_no_detection_result_yet_keeps_the_drone_stopped():
+    node, writer, _ = make_detecting_node(None)
+    node.run(max_iterations=3)
+    assert all(call[0] == 0.0 for call in writer.calls)
+
+
+def test_person_stop_can_be_turned_off():
+    node, writer, _ = make_detecting_node(_fresh_result(_person_ahead()), detect_person_stop=False)
+    assert node.person_guard is None
+    node.run(max_iterations=3)
+    assert writer.calls[-1][0] > 0.0
+
+
+def test_person_stop_without_person_in_labels_fails_at_startup():
+    with pytest.raises(ValueError, match="person"):
+        make_detecting_node(_fresh_result(), detect_labels="chair")
+
+
+def test_color_frames_feed_the_detector_and_still_produce_a_command():
+    color = np.full((120, 120, 3), 128, dtype=np.uint8)
+    worker = FakeDetectionWorker()
+    config = CVNodeConfig(write_rate_hz=1000.0)
+    writer = FakeWriter()
+    node = CVNode(config, frame_source=SyntheticFrameSource([color]), writer=writer,
+                  detection_worker=worker)
+
+    node.run(max_iterations=3)
+    node.close()
+
+    assert worker.started is True
+    assert len(worker.submitted) == 3
+    assert worker.submitted[0].shape == (120, 120, 3)  # the detector gets color, not gray
+    assert len([c for c in writer.calls if c[4]]) == 3  # a valid command every tick, color or not
+    assert worker.stopped is True
+
+
+def test_detection_is_off_by_default():
+    node, _ = make_node([_blank_frame()])
+    assert node.detection_worker is None
+
+
+def test_enabling_detection_without_a_model_fails_at_startup(tmp_path):
+    config = CVNodeConfig(detect_enabled=True, detect_model_path=str(tmp_path / "missing.tflite"),
+                          detect_labels_path=str(tmp_path / "labelmap.txt"))
+    with pytest.raises(FileNotFoundError):
+        CVNode(config, frame_source=SyntheticFrameSource([_blank_frame()]), writer=FakeWriter())

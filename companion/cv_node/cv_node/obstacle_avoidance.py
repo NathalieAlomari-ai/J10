@@ -22,6 +22,13 @@ final failsafe live in `mavlink_bridge`, not here — this node is one input, cl
 failsafed independently downstream, matching the project's standing safety rule of
 independent, hardware-verifiable enforcement (see docs/ARCHITECTURE.md §"Safety").
 
+`decide()` closes the worst version of that failure mode: when *every* zone is nearly
+edge-free (a blank wall filling the view, a covered lens, a dark frame), it stops instead
+of reading the frame as clear. It does not close the general case: a blank wall that
+fills only the center, with textured surroundings on either side, still reads as "center
+is clearest" until the drone gets close enough for the wall to fill the whole view. Only a
+forward range sensor closes that.
+
 The alternative the requirements doc mentions — optical flow (time-to-contact via flow
 magnitude) — is a more physically-grounded signal for exactly this problem, but needs
 frame-to-frame feature tracking, which costs meaningfully more CPU on a Pi Zero 2W for a
@@ -60,7 +67,7 @@ class NavDecision:
     vz: float
     yaw_rate: float
     blocked: bool
-    chosen_zone: str  # "left" | "center" | "right" | "blocked"
+    chosen_zone: str  # "left" | "center" | "right" | "blocked" | "featureless"
     densities: ZoneDensities
 
 
@@ -106,6 +113,13 @@ def decide(densities: ZoneDensities, config: CVNodeConfig) -> NavDecision:
     every branch below is exercised directly in tests against hand-built ``ZoneDensities``,
     with no synthetic-image plumbing required."""
     scores = densities.as_dict()
+
+    if max(scores.values()) < config.featureless_density_threshold:
+        # Almost no edges anywhere: a blank wall filling the view, a covered lens, or a
+        # frame too dark to see. All three look exactly like open space to this heuristic,
+        # and the zone comparison below would happily fly straight into them at cruise
+        # speed. Treat "can't see anything" as unknown and stop.
+        return NavDecision(0.0, 0.0, 0.0, 0.0, blocked=True, chosen_zone="featureless", densities=densities)
 
     if min(scores.values()) >= config.blocked_density_threshold:
         # Every zone reads as cluttered — don't pick the "least bad" option and push

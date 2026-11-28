@@ -38,8 +38,7 @@ class BridgeConfig:
     # 20 Hz gives a wide safety margin against that while staying cheap on a Pi Zero 2W.
     setpoint_rate_hz: float = 20.0
     heartbeat_rate_hz: float = 1.0
-    # MAV_FRAME_BODY_NED — body-relative velocity, consistent with the coordinate_frame
-    # already chosen for the PC-side bridge in docs/ARCHITECTURE.md §4/§5. Confirm this
+    # MAV_FRAME_BODY_NED — body-relative velocity. Confirm this
     # value (8) is still current for your ArduPilot version — see README references; some
     # ArduPilot releases prefer MAV_FRAME_BODY_OFFSET_NED (9) for velocity-only commands.
     coordinate_frame: int = 8  # MAV_FRAME_BODY_NED
@@ -59,8 +58,24 @@ class BridgeConfig:
     # the bridge stops trusting target_system/target_component and tries to reconnect.
     fc_link_timeout_s: float = 3.0
 
+    # --- Braking under RC: forward the CV node's obstacle scan ----------------------------
+    # Sends what the camera sees ahead to ArduPilot as OBSTACLE_DISTANCE, so its own
+    # obstacle avoidance brakes the pilot's stick input in Loiter. The FC side has to be
+    # set up for it: cv_node README "Braking under RC" (PRX1_TYPE=2, AVOID_ENABLE, ...).
+    rc_brake_enabled: bool = True
+    obstacle_shm_name: str = "j10_cv_obstacles"
+    # A scan older than this is not trusted, and the bridge reports "can't see" instead.
+    # Under ArduPilot's own 0.5 s proximity timeout, so the FC never sees a gap.
+    obstacle_stale_timeout_s: float = 0.4
+    # "Can't see" (no fresh scan) is reported as an obstacle at this distance across this
+    # arc ahead -- the same as cv_node's brake_distance_m / camera_hfov_deg defaults. Used
+    # only until the first scan arrives; after that, the last scan's own arc is reused.
+    obstacle_failsafe_distance_m: float = 1.5
+    obstacle_failsafe_hfov_deg: float = 53.0
+    obstacle_failsafe_bin_deg: float = 4.0
+
     # --- Indoor PT1 velocity envelope (independent of whatever the CV node asks for) -----
-    # Conservative bench/tethered-testing limits per docs/ARCHITECTURE.md Phase 6/7. Raise
+    # Conservative bench/tethered-testing limits. Raise
     # only after each envelope has flown clean.
     max_horizontal_speed_mps: float = 0.6
     max_vertical_speed_mps: float = 0.4

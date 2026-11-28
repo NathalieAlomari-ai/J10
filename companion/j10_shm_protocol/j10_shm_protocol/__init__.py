@@ -29,7 +29,7 @@ Concurrency: seqlock, not a mutex
 A named POSIX mutex/semaphore shared across independently-started processes needs an extra
 C-extension dependency (``posix_ipc`` or similar) that has no reason to exist on a Pi Zero
 2W for a 36-byte payload. Instead we use the same lock-free pattern the Linux kernel and
-DDS shared-memory transports (Cyclone DDS, iceoryx — see docs/ARCHITECTURE.md §4) use for
+DDS shared-memory transports (Cyclone DDS, iceoryx) use for
 exactly this shape of problem:
 
   * writer sets seq to odd *before* touching the payload, writes the payload, then sets
@@ -56,7 +56,12 @@ from dataclasses import dataclass
 from multiprocessing import shared_memory
 from typing import Optional
 
-__all__ = ["CVCommand", "CVCommandReader", "CVCommandWriter", "SHM_SIZE"]
+__all__ = [
+    "CVCommand", "CVCommandReader", "CVCommandWriter", "SHM_SIZE",
+    "ObstacleScan", "ObstacleScanReader", "ObstacleScanWriter", "OBSTACLE_BINS", "NO_DATA_CM",
+    "REASON_CLEAR", "REASON_BLOCKED", "REASON_FEATURELESS", "REASON_PERSON",
+    "REASON_PERSON_CHECK_UNAVAILABLE", "REASON_TEXT",
+]
 __version__ = "0.1.0"
 
 _MAGIC = 0x4A313043  # b"J10C" read as a little-endian uint32
@@ -162,6 +167,152 @@ class CVCommandReader:
             if magic != _MAGIC:
                 return None
             return CVCommand(ts_ns, vx, vy, vz, yaw_rate, bool(valid))
+        return None
+
+    def close(self) -> None:
+        if self._shm is not None:
+            self._shm.close()
+            self._shm = None
+
+
+# =========================================================================================
+# Obstacle scan: what the CV node sees ahead, as distances, for RC-flight braking
+# =========================================================================================
+#
+# The velocity command above only matters in GUIDED, where the Pi flies. When the pilot
+# flies by RC, ArduPilot ignores it. What ArduPilot *does* act on in Loiter is its own
+# obstacle avoidance, fed by proximity data: "obstacle at this angle, this far away". This
+# second segment carries exactly that, from the CV node to the bridge, which forwards it
+# as a MAVLink OBSTACLE_DISTANCE message. ArduPilot then brakes the pilot's stick input.
+#
+# Same seqlock scheme as the command segment, separate segment (``j10_cv_obstacles``) so
+# neither contract's layout moves when the other changes.
+#
+#     offset  size  field             notes
+#     0       4     magic             b"J10O" as uint32
+#     4       4     seq               seqlock counter
+#     8       8     timestamp_ns      time.monotonic_ns() of the frame behind this scan
+#     16      4     angle_offset_deg  angle of bin 0's center; 0 = straight ahead, + = right
+#     20      4     increment_deg     angle between bin centers
+#     24      2     min_distance_cm   OBSTACLE_DISTANCE.min_distance
+#     26      2     max_distance_cm   OBSTACLE_DISTANCE.max_distance
+#     28      1     reason            why the nearest obstacle is there (REASON_*)
+#     29      3     (padding)
+#     32      144   distances_cm      72 x uint16, OBSTACLE_DISTANCE semantics:
+#                                     NO_DATA_CM = bin not covered by the camera,
+#                                     max_distance_cm + 1 = covered, nothing there
+
+OBSTACLE_BINS = 72  # fixed by the MAVLink OBSTACLE_DISTANCE message
+NO_DATA_CM = 0xFFFF  # UINT16_MAX: "unknown / not used" in OBSTACLE_DISTANCE
+
+REASON_CLEAR = 0
+REASON_BLOCKED = 1  # edges everywhere: too cluttered to see a way through
+REASON_FEATURELESS = 2  # no edges anywhere: blank wall up close, covered lens, darkness
+REASON_PERSON = 3
+REASON_PERSON_CHECK_UNAVAILABLE = 4  # detector lagging or thermally paused
+REASON_TEXT = {
+    REASON_CLEAR: "path clear",
+    REASON_BLOCKED: "obstacle ahead",
+    REASON_FEATURELESS: "can't see (blank view)",
+    REASON_PERSON: "person ahead",
+    REASON_PERSON_CHECK_UNAVAILABLE: "person check unavailable",
+}
+
+_OBS_MAGIC = 0x4A31304F  # b"J10O" read as a little-endian uint32
+_OBS_STRUCT = struct.Struct(f"<IIQffHHB3x{OBSTACLE_BINS}H")
+OBSTACLE_SHM_SIZE = _OBS_STRUCT.size
+assert OBSTACLE_SHM_SIZE == 176
+
+
+@dataclass(frozen=True)
+class ObstacleScan:
+    timestamp_ns: int
+    angle_offset_deg: float
+    increment_deg: float
+    min_distance_cm: int
+    max_distance_cm: int
+    reason: int
+    distances_cm: tuple  # OBSTACLE_BINS uint16 values
+
+    def age_s(self, now_ns: Optional[int] = None) -> float:
+        now_ns = time.monotonic_ns() if now_ns is None else now_ns
+        return max(0.0, (now_ns - self.timestamp_ns) / 1e9)
+
+
+def _attach_or_create(name: str, size: int) -> shared_memory.SharedMemory:
+    try:
+        return shared_memory.SharedMemory(name=name, create=True, size=size)
+    except FileExistsError:
+        # Left behind by a crashed writer: reuse it (see CVCommandWriter).
+        return shared_memory.SharedMemory(name=name, create=False)
+
+
+class ObstacleScanWriter:
+    """Used by the CV node."""
+
+    def __init__(self, name: str = "j10_cv_obstacles"):
+        self._shm = _attach_or_create(name, OBSTACLE_SHM_SIZE)
+        self._buf = self._shm.buf
+        self._seq = 0
+        _OBS_STRUCT.pack_into(self._buf, 0, _OBS_MAGIC, 0, 0, 0.0, 0.0, 0, 0, REASON_CLEAR,
+                              *([NO_DATA_CM] * OBSTACLE_BINS))
+
+    def write(self, angle_offset_deg: float, increment_deg: float, min_distance_cm: int,
+              max_distance_cm: int, distances_cm, reason: int = REASON_CLEAR,
+              timestamp_ns: Optional[int] = None) -> None:
+        distances = [int(d) for d in distances_cm][:OBSTACLE_BINS]
+        distances += [NO_DATA_CM] * (OBSTACLE_BINS - len(distances))
+        self._seq += 1  # odd: writer in progress
+        _SEQ_STRUCT.pack_into(self._buf, _SEQ_OFFSET, self._seq)
+        _OBS_STRUCT.pack_into(
+            self._buf, 0,
+            _OBS_MAGIC, self._seq,
+            time.monotonic_ns() if timestamp_ns is None else timestamp_ns,
+            float(angle_offset_deg), float(increment_deg),
+            int(min_distance_cm), int(max_distance_cm), int(reason),
+            *distances,
+        )
+        self._seq += 1  # even: stable
+        _SEQ_STRUCT.pack_into(self._buf, _SEQ_OFFSET, self._seq)
+
+    def close(self) -> None:
+        self._shm.close()
+
+    def unlink(self) -> None:
+        self._shm.unlink()
+
+
+class ObstacleScanReader:
+    """Used by the bridge. ``None`` means "no scan": treat it like a stale one."""
+
+    def __init__(self, name: str = "j10_cv_obstacles", max_retries: int = 5):
+        self._name = name
+        self._max_retries = max_retries
+        self._shm: Optional[shared_memory.SharedMemory] = None
+
+    def read(self) -> Optional[ObstacleScan]:
+        if self._shm is None:
+            try:
+                self._shm = shared_memory.SharedMemory(name=self._name, create=False)
+            except FileNotFoundError:
+                return None
+            if self._shm.size < OBSTACLE_SHM_SIZE:
+                self._shm.close()
+                self._shm = None
+                return None
+        buf = self._shm.buf
+        for _ in range(self._max_retries):
+            seq1 = _SEQ_STRUCT.unpack_from(buf, _SEQ_OFFSET)[0]
+            if seq1 % 2 == 1:
+                continue
+            fields_ = _OBS_STRUCT.unpack_from(buf, 0)
+            seq2 = _SEQ_STRUCT.unpack_from(buf, _SEQ_OFFSET)[0]
+            if seq1 != seq2:
+                continue
+            magic, _seq, ts_ns, offset, increment, min_cm, max_cm, reason = fields_[:8]
+            if magic != _OBS_MAGIC or ts_ns == 0:
+                return None  # never written
+            return ObstacleScan(ts_ns, offset, increment, min_cm, max_cm, reason, tuple(fields_[8:]))
         return None
 
     def close(self) -> None:

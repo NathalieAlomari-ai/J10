@@ -19,8 +19,8 @@ immediately ahead) can score as "clear" because it has few edges, while a *dista
 highly textured* floor or carpet can score as "cluttered". It is not a substitute for the
 BOM's TFmini-S / MTF-01 range sensors, which is exactly why the safety envelope and the
 final failsafe live in `mavlink_bridge`, not here — this node is one input, clamped and
-failsafed independently downstream, matching the project's standing safety rule of
-independent, hardware-verifiable enforcement (see docs/ARCHITECTURE.md §"Safety").
+failsafed independently downstream: safety enforcement doesn't depend on the heuristic
+producing the command.
 
 `decide()` closes the worst version of that failure mode: when *every* zone is nearly
 edge-free (a blank wall filling the view, a covered lens, a dark frame), it stops instead

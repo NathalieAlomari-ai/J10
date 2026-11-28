@@ -10,6 +10,10 @@ Responsibilities, and nothing else (see module docstring in ``__init__.py``):
   4. If the CV command is missing, stale, or marked invalid — or the FC link itself has
      gone quiet — send zero velocity (hover) instead. This is the failsafe path and it is
      the default: everything else has to actively earn a non-zero setpoint.
+  5. Braking under RC: forward the CV node's obstacle scan as ``OBSTACLE_DISTANCE``, which
+     ArduPilot's obstacle avoidance acts on in the pilot's modes. A missing or stale scan
+     is sent as "obstacle right ahead" (can't see means don't advance), and every change
+     in what's braking the drone goes to the ground station as a ``STATUSTEXT``.
 
 References for every MAVLink message/enum/bitmask used below are in ``README.md``.
 """
@@ -22,7 +26,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from j10_shm_protocol import CVCommandReader
+from j10_shm_protocol import NO_DATA_CM, OBSTACLE_BINS, REASON_TEXT, CVCommandReader, ObstacleScanReader
 from pymavlink import mavutil
 
 from .config import BridgeConfig
@@ -52,6 +56,20 @@ def _clamp(value: float, limit: float) -> float:
 
 
 @dataclass(frozen=True)
+class ObstacleReport:
+    """One OBSTACLE_DISTANCE message's worth, plus why."""
+
+    angle_offset_deg: float
+    increment_deg: float
+    min_distance_cm: int
+    max_distance_cm: int
+    distances_cm: tuple  # OBSTACLE_BINS values
+    status: str  # what's braking the drone, or "path clear"
+    braking: bool
+    failsafe: bool
+
+
+@dataclass(frozen=True)
 class Setpoint:
     vx: float
     vy: float
@@ -62,11 +80,20 @@ class Setpoint:
 
 
 class MavlinkBridge:
-    def __init__(self, config: BridgeConfig, cv_reader: Optional[CVCommandReader] = None):
+    def __init__(self, config: BridgeConfig, cv_reader: Optional[CVCommandReader] = None,
+                 obstacle_reader: Optional[ObstacleScanReader] = None):
         self.config = config
         self.cv_reader = cv_reader or CVCommandReader(
             name=config.shm_name, max_retries=config.shm_read_retries
         )
+        self.obstacle_reader = (
+            (obstacle_reader or ObstacleScanReader(name=config.obstacle_shm_name,
+                                                   max_retries=config.shm_read_retries))
+            if config.rc_brake_enabled else None
+        )
+        # The camera's arc, as the last scan described it: what "can't see" covers.
+        self._obstacle_geometry: Optional[tuple] = None
+        self._last_obstacle_status: Optional[str] = None
         self._master: Optional[mavutil.mavfile] = None
         self._t0 = time.monotonic()
         self._last_fc_heartbeat_mono = 0.0
@@ -239,6 +266,61 @@ class MavlinkBridge:
             sp.yaw_rate,
         )
 
+    # -- obstacle forwarding (braking under RC) ---------------------------------------------
+
+    def _failsafe_geometry(self) -> tuple:
+        if self._obstacle_geometry is not None:
+            return self._obstacle_geometry
+        cfg = self.config
+        bins = max(1, min(OBSTACLE_BINS, round(cfg.obstacle_failsafe_hfov_deg / cfg.obstacle_failsafe_bin_deg)))
+        increment = cfg.obstacle_failsafe_hfov_deg / bins
+        return (-cfg.obstacle_failsafe_hfov_deg / 2.0 + increment / 2.0, increment, bins, 20, 1000)
+
+    def _compute_obstacles(self) -> ObstacleReport:
+        assert self.obstacle_reader is not None
+        scan = self.obstacle_reader.read()
+        if scan is not None:
+            covered = sum(1 for d in scan.distances_cm if d != NO_DATA_CM)
+            self._obstacle_geometry = (scan.angle_offset_deg, scan.increment_deg, covered,
+                                       scan.min_distance_cm, scan.max_distance_cm)
+        if scan is None or scan.age_s() > self.config.obstacle_stale_timeout_s:
+            offset, increment, bins, min_cm, max_cm = self._failsafe_geometry()
+            brake_cm = max(int(round(self.config.obstacle_failsafe_distance_m * 100)), min_cm + 1)
+            distances = (brake_cm,) * bins + (NO_DATA_CM,) * (OBSTACLE_BINS - bins)
+            status = "no camera data" if scan is None else "camera data stale"
+            return ObstacleReport(offset, increment, min_cm, max_cm, distances, status,
+                                  braking=True, failsafe=True)
+        braking = scan.reason != 0
+        return ObstacleReport(scan.angle_offset_deg, scan.increment_deg, scan.min_distance_cm,
+                              scan.max_distance_cm, scan.distances_cm,
+                              REASON_TEXT.get(scan.reason, "obstacle ahead"), braking=braking, failsafe=False)
+
+    def _send_obstacles(self, report: ObstacleReport) -> None:
+        assert self._master is not None
+        self._master.mav.obstacle_distance_send(
+            int((time.monotonic() - self._t0) * 1e6),
+            mavutil.mavlink.MAV_DISTANCE_SENSOR_UNKNOWN,
+            list(report.distances_cm),
+            max(1, min(255, int(round(report.increment_deg)))),  # uint8 fallback for old FCs
+            report.min_distance_cm,
+            report.max_distance_cm,
+            report.increment_deg,  # increment_f: used when non-zero
+            report.angle_offset_deg,
+            mavutil.mavlink.MAV_FRAME_BODY_FRD,  # angles relative to the nose, + = right
+        )
+        if report.status != self._last_obstacle_status:
+            # Once per change: on the pilot's ground station, "why won't it go forward?"
+            # has an answer. The log gets it too.
+            if report.braking:
+                log.warning("RC brake: %s", report.status)
+                severity = mavutil.mavlink.MAV_SEVERITY_WARNING
+            else:
+                log.info("RC brake released: %s", report.status)
+                severity = mavutil.mavlink.MAV_SEVERITY_INFO
+            text = f"JN10 brake: {report.status}" if report.braking else f"JN10: {report.status}"
+            self._master.mav.statustext_send(severity, text.encode("ascii", "replace")[:50])
+            self._last_obstacle_status = report.status
+
     def _setpoint_loop(self) -> None:
         period = self.config.setpoint_period_s
         last_failsafe_reason = None
@@ -251,6 +333,14 @@ class MavlinkBridge:
             except Exception:
                 log.exception("failed to send setpoint — attempting reconnect")
                 self._reconnect()
+            if self.obstacle_reader is not None:
+                try:
+                    self._send_obstacles(self._compute_obstacles())
+                except Exception:
+                    # A broken link already reconnects above; this is anything else, and it
+                    # mustn't cost the setpoint stream. ArduPilot drops proximity data
+                    # 0.5 s after the last message.
+                    log.exception("failed to send obstacle report")
 
             if sp.failsafe and sp.reason != last_failsafe_reason:
                 log.warning("failsafe hover engaged: %s", sp.reason)

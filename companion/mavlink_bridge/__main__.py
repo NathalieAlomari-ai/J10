@@ -1,4 +1,4 @@
-"""Entrypoint: ``python -m mavlink_bridge``.
+"""Entrypoint: the ``j10-mavlink-bridge`` command (``./run.sh bridge``).
 
 Reads configuration from the ``J10_BRIDGE_*`` environment variables (see
 ``config.BridgeConfig.from_env``), connects to the flight controller, and runs the

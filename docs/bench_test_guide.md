@@ -7,9 +7,8 @@ packages' own READMEs first, though those are the deeper reference this guide
 summarizes: [`companion/README.md`](../companion/README.md) and
 [`companion/cv_node/README.md`](../companion/cv_node/README.md).
 
-This is PT1, not the PC-side VLA architecture in [`ARCHITECTURE.md`](ARCHITECTURE.md) —
-no ground-station PC, no ROS 2, CV-driven navigation running entirely on the Pi. See that
-doc's top-level scope note if it's unclear which track a given file belongs to.
+For the short, step-by-step version, see [`TESTING.md`](../TESTING.md). This guide is the
+full technical detail behind it.
 
 ---
 
@@ -18,7 +17,7 @@ doc's top-level scope note if it's unclear which track a given file belongs to.
 1. **Propellers OFF for the entire bench test.** Every step in this guide — including
    arming, if you get that far — is meant to be done with props physically removed. This
    mirrors the project's standing rule
-   ([top-level README](../README.md) "Safety", `ARCHITECTURE.md` Phase 6/7): bring up and
+   ([top-level README](../README.md) "Safety rules"): bring up and
    validate the failsafe path with props off before they ever go back on.
 2. **This software never arms the vehicle and never changes flight mode.**
    `mavlink_bridge` streams velocity setpoints unconditionally, but ArduPilot ignores
@@ -44,7 +43,7 @@ doc's top-level scope note if it's unclear which track a given file belongs to.
 | Raspberry Pi Camera Module 3 | `cv_node`'s only sensor input |
 | 5V/3A BEC | Powers the Pi. **Do not power the Pi from the FC's 5V rail** — separate supply, per `companion/README.md` "Wiring" |
 | ELRS receiver + handheld transmitter | Arming/mode authority — the human's, not the software's (see Safety §2 above) |
-| Micoair MTF-01 (optical flow + LiDAR), TFmini-S | Not exercised by this specific bench test (no arming, no GUIDED flight), but must be wired and configured per `ARCHITECTURE.md` §7 before any step past this guide — indoor EKF3 has no GPS to fall back on |
+| Micoair MTF-01 (optical flow + LiDAR), TFmini-S | Not exercised by this specific bench test (no arming, no GUIDED flight), but must be wired and configured per [`fc_setup.md`](fc_setup.md) before any step past this guide — indoor EKF3 has no GPS to fall back on |
 
 Airframe, motors, ESCs, props: physically present is fine, but **props stay off** — see
 Safety §1. Nothing in this guide needs the vehicle to actually be capable of flight.
@@ -118,8 +117,7 @@ Three independent processes, one contract between them:
 | Wire contract | `j10_shm_protocol` | — | 36-byte POSIX shared-memory segment, seqlock (no mutex), stdlib-only. Neither service depends on the other's package — only on this one. |
 | Control | `mavlink_bridge` | 20 Hz | Reads the latest command, clamps it to a conservative velocity envelope, streams it as MAVLink. **Fails to zero-velocity hover** the instant its input is missing, stale, invalid, or the FC link itself goes quiet. |
 
-Why two different rates: this mirrors the two-rate cascade already established for the
-PC-side architecture (`ARCHITECTURE.md` §2) — the slow layer (`cv_node`) decides
+Why two different rates: a two-rate cascade — the slow layer (`cv_node`) decides
 *direction*, the fast layer (`mavlink_bridge`) guarantees the FC always has a fresh,
 bounded command regardless of how long a vision tick takes, including if `cv_node` stalls
 or is killed outright. Neither process needs to know the other exists beyond the shared
@@ -226,19 +224,21 @@ unless you overrode `J10_BRIDGE_SHM_NAME` / `J10_CV_SHM_NAME`).
 The one thing that must be true before this stack is trusted near a real airframe:
 
 1. With both terminals running and Terminal 2 showing `failsafe cleared, ...`,
-   **`Ctrl-C` Terminal 1** (the CV node).
-2. Within `cv_stale_timeout_s` of that (default **250 ms**), Terminal 2 must log:
+   **`Ctrl-C` Terminal 1** (the CV node). A clean shutdown marks its last command
+   invalid, so Terminal 2 logs `failsafe hover engaged: CV command marked invalid`.
+2. Restart Terminal 1, then simulate a **crash** instead, which can't leave that marker:
+   `pkill -9 -f j10-cv-node` from a third terminal. Within `cv_stale_timeout_s`
+   (default **250 ms**), Terminal 2 must log
    `failsafe hover engaged: CV command stale (... ms > 250 ms)`.
 3. Restart Terminal 1. Confirm Terminal 2 logs `failsafe cleared, ...` again on its own,
    with no restart needed on the bridge side.
 
 If step 2 doesn't happen — if the bridge keeps streaming the CV node's last command
 instead of dropping to zero — **stop here and do not proceed to arming under any
-circumstances.** That's exactly the failure mode
-(`docs/ARCHITECTURE.md` "The fast layer's default output is zero velocity (hover), not
-'last command.' Repeating a stale command on loss of input is how offboard systems fly
-into walls.") this whole split exists to prevent, and it means something in the install
-or the wiring is wrong, not just untested.
+circumstances.** That's exactly the failure mode this whole split exists to prevent:
+the fast layer's default output is zero velocity (hover), never "last command", because
+repeating a stale command on loss of input is how offboard systems fly into walls. A failure
+here means something in the install or the wiring is wrong, not just untested.
 
 A few more failure modes worth forcing while you're set up, from
 `companion/README.md`/`companion/cv_node/README.md`:
@@ -263,7 +263,47 @@ A few more failure modes worth forcing while you're set up, from
 
 ---
 
-## 7. Troubleshooting
+## 7. Braking under RC
+
+How the pilot-assist braking works and the FC parameters it needs:
+`companion/cv_node/README.md` "Braking under RC". Set those parameters first.
+
+### On the bench (props off)
+
+The FC won't move anything with props off, but it shows what it's being told:
+
+1. Both services running (section 4). In Mission Planner, open the **Messages** tab and
+   the proximity view (Flight Data → right-click the map or HUD, or `Ctrl+F` →
+   **Proximity**, depending on the version).
+2. **Nothing in front of the camera**: Messages shows `JN10: path clear`; the proximity
+   view shows nothing ahead.
+3. **Cover the lens**: `JN10 brake: can't see (blank view)`, and the proximity view
+   shows an obstacle 1.5 m ahead, across the front.
+4. **With human detection on**: someone stands 3 m in front of the camera.
+   `JN10 brake: person ahead`, and an obstacle at roughly 3 m in their direction. Ask
+   them to step closer and to one side: the distance and direction should follow.
+5. **Ctrl-C the CV node**: within half a second, `JN10 brake: camera data stale`, and
+   the 1.5 m obstacle across the front. Restart it: back to `path clear`.
+
+If step 5 shows nothing ahead instead, **don't fly**: a dead camera would read as a
+clear path.
+
+### First flights (props on, Loiter, in this order)
+
+Only once the drone already holds position well in Loiter with the optical flow.
+Fly slowly toward each target, and stop pushing the stick the moment it brakes:
+
+| # | Target | Pass |
+|---|---|---|
+| 1 | A cardboard box | Stops ≥ 1 m short, 10 out of 10 runs |
+| 2 | A life-size printed photo of a person | The same, with human detection on |
+| 3 | A real person, behind a table or a net | The same |
+| 4 | An empty corridor, 5 minutes | No more than one brake with nothing there |
+
+Throughout: the pilot can always back away, and switching to **Stabilize** ends all
+braking. Have that ready on a switch before the first run.
+
+## 8. Troubleshooting
 
 | Symptom | Likely cause |
 |---|---|
@@ -284,8 +324,7 @@ A few more failure modes worth forcing while you're set up, from
   heuristic, its known limitation, tuning guidance.
 - [`companion/j10_shm_protocol/README.md`](../companion/j10_shm_protocol/README.md) — the
   shared-memory wire contract.
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — the separate PC-side VLA track this project also
-  contains; §7 has the EKF3/MTF-01 indoor GPS-denied configuration this bench test's
-  hardware assumes is already set up.
+- [`fc_setup.md`](fc_setup.md) — the flight controller parameters: EKF3/MTF-01 indoor
+  GPS-denied setup, and the RC brake.
 - [`../README.md`](../README.md) — top-level project scope and the two non-negotiable
   safety rules referenced throughout this guide.

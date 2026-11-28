@@ -1,18 +1,17 @@
 """Bench-test stand-in for the CV node.
 
-The real CV node is a separate piece of software (not part of this package) that decides
-Vx/Vy/Vz/yaw_rate from perception and calls :class:`CVCommandWriter.write` at whatever rate
-it can sustain. This stub exists so the bridge can be exercised — including its failsafe
+The real CV node (``companion/cv_node``, ``j10-cv-node``) decides Vx/Vy/Vz/yaw_rate from
+perception and calls :class:`CVCommandWriter.write` at whatever rate it can sustain. This stub exists so the bridge can be exercised — including its failsafe
 path — without that pipeline running.
 
 Examples::
 
     # constant forward crawl at 0.2 m/s for 10s, then stop writing (simulates a CV crash
     # and should make the bridge log "failsafe hover engaged: CV command stale ...")
-    python -m mavlink_bridge.cv_stub --vx 0.2 --duration 10
+    j10-cv-stub --vx 0.2 --duration 10
 
     # mark every command invalid, to exercise the "valid=False" failsafe path instead
-    python -m mavlink_bridge.cv_stub --vx 0.2 --invalid
+    j10-cv-stub --vx 0.2 --invalid
 """
 
 from __future__ import annotations

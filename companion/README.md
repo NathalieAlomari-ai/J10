@@ -11,11 +11,7 @@ with exactly one job, talking through one shared-memory contract:
   No perception, no planning. Fails to zero-velocity hover the instant its input goes
   missing, stale, or invalid.
 
-This intentionally does **not** live under `src/` — that ROS 2 workspace is the separate
-PC-side offboard-control architecture described in
-[`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md), which already carves out "the Pi-side
-streaming service" as explicitly out of its scope. `companion/` is where Pi-side, non-ROS
-software lives.
+Everything here runs on the Pi on the drone. No ROS, no ground-station PC in the loop.
 
 ```
 ┌─────────────────────────────── Raspberry Pi Zero 2W ───────────────────────────────┐
@@ -151,15 +147,14 @@ Everything below is what `bridge.py` actually sends/relies on. Verify version-se
 values (frame IDs, MSP/rangefinder types) against the current ArduPilot release before
 first flight — MAVLink enum *numeric values* are stable/append-only by spec, but which
 frames and modes a given ArduPilot version accepts has moved before (see
-[`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) §7 for a prior example with the
-MTF-01).
+[`../docs/fc_setup.md`](../docs/fc_setup.md) for a prior example with the MTF-01).
 
 | Concept | Value used here | Source |
 |---|---|---|
 | Companion heartbeat | `HEARTBEAT` @ 1 Hz, `type=MAV_TYPE_ONBOARD_CONTROLLER` (18), `autopilot=MAV_AUTOPILOT_INVALID` (8) | [MAVLink HEARTBEAT](https://mavlink.io/en/messages/common.html#HEARTBEAT), [MAV_TYPE](https://mavlink.io/en/messages/minimal.html#MAV_TYPE), [MAV_AUTOPILOT](https://mavlink.io/en/messages/minimal.html#MAV_AUTOPILOT) |
 | Component ID | `MAV_COMP_ID_ONBOARD_COMPUTER` = 191 | [MAV_COMPONENT](https://mavlink.io/en/messages/common.html#MAV_COMPONENT) |
 | Setpoint message | `SET_POSITION_TARGET_LOCAL_NED` (msg id 84) | [MAVLink SET_POSITION_TARGET_LOCAL_NED](https://mavlink.io/en/messages/common.html#SET_POSITION_TARGET_LOCAL_NED) |
-| Coordinate frame | `MAV_FRAME_BODY_NED` = 8 (matches the frame already chosen for the ROS 2 bridge in `docs/ARCHITECTURE.md`) | [MAV_FRAME](https://mavlink.io/en/messages/common.html#MAV_FRAME) |
+| Coordinate frame | `MAV_FRAME_BODY_NED` = 8 | [MAV_FRAME](https://mavlink.io/en/messages/common.html#MAV_FRAME) |
 | type_mask | `0b0000010111000111` = `1479` = `0x5C7` — see derivation below | [POSITION_TARGET_TYPEMASK](https://mavlink.io/en/messages/common.html#POSITION_TARGET_TYPEMASK), [ArduPilot Copter Commands in Guided Mode](https://ardupilot.org/dev/docs/copter-commands-in-guided-mode.html) (SET_POSITION_TARGET_LOCAL_NED section — lists the same "Velocity + yaw rate" mask as a worked example) |
 | Guided-mode setpoint watchdog | ArduPilot stops trusting an idle offboard stream after a few seconds of silence, which is why the bridge streams continuously (including zeros) rather than only when it has something to say | [ArduPilot Guided mode](https://ardupilot.org/copter/docs/ac2_guidedmode.html), [ArduPilot GCS Failsafe](https://ardupilot.org/copter/docs/gcs-failsafe.html) |
 | Reference implementation | `pymavlink` (ArduPilot's own MAVLink Python bindings, used by `mavproxy`, `DroneKit`, and ArduPilot's own test suite) | [ArduPilot/pymavlink](https://github.com/ArduPilot/pymavlink) |
@@ -261,8 +256,7 @@ these hold — checked on every single setpoint tick, not just on state transiti
 
 Everything else — a fresh, valid, in-range command — is clamped to the configured indoor
 velocity envelope (`max_horizontal_speed_mps`, `max_vertical_speed_mps`,
-`max_yaw_rate_rps`; conservative bench-test defaults per
-[`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) §Phase 6/7) and sent as-is. The clamp
+`max_yaw_rate_rps`; conservative bench-test defaults) and sent as-is. The clamp
 applies regardless of what the CV node asks for — see
 `test_velocity_envelope_clamps_regardless_of_what_cv_node_requests`.
 
@@ -281,14 +275,12 @@ without hardware.
 This bridge **never arms the vehicle and never changes flight mode by default**
 (`auto_request_guided_mode: bool = False` in `config.py`). The BOM's ELRS receiver +
 handheld transmitter is the intended arming/mode authority for PT1 bench and tethered
-testing, consistent with the human-priority arbitration already established for the
-project (`../docs/ARCHITECTURE.md` §4 "Arbitration": manual input outranks autonomy).
+testing: manual input outranks autonomy.
 Flip `auto_request_guided_mode` only once that decision has been made deliberately, not as
 a default.
 
-Props-off / tethered testing discipline from the top-level README and
-`docs/ARCHITECTURE.md` §8 (Phase 6/7) applies to this bridge exactly as it does to the
-ROS 2 stack: bring up and validate the failsafe path with propellers removed first.
+Props-off testing discipline from the top-level README applies: bring up and validate
+the failsafe path with propellers removed first ([`../TESTING.md`](../TESTING.md)).
 
 ## The CV node
 

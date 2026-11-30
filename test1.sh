@@ -93,14 +93,14 @@ else
 fi
 
 if [[ "$IS_PI" -eq 1 ]]; then
-  if ! python3 -c "import cv2, numpy, picamera2" >/dev/null 2>&1; then
-    warn "python3-opencv / python3-numpy / python3-picamera2 aren't all importable from"
-    warn "the system Python. Needed (see companion/cv_node/README.md 'Installing on the Pi'):"
-    echo "      sudo apt update && sudo apt install -y python3-opencv python3-picamera2 python3-numpy"
+  if ! python3 -c "import cv2, numpy, picamera2" >/dev/null 2>&1 || ! command -v ffmpeg >/dev/null; then
+    warn "python3-opencv / python3-numpy / python3-picamera2 / ffmpeg aren't all installed."
+    warn "Needed (see companion/cv_node/README.md 'Installing on the Pi'; ffmpeg is for the live video):"
+    echo "      sudo apt update && sudo apt install -y python3-opencv python3-picamera2 python3-numpy ffmpeg"
     if [[ -t 0 ]]; then
       read -r -p "    Install them now? [y/N] " REPLY
       if [[ "$REPLY" =~ ^[Yy]$ ]]; then
-        sudo apt update && sudo apt install -y python3-opencv python3-picamera2 python3-numpy
+        sudo apt update && sudo apt install -y python3-opencv python3-picamera2 python3-numpy ffmpeg
         ok "apt packages installed"
       else
         warn "skipped -- cv_node's real (picamera2) camera backend won't work until these"
@@ -110,7 +110,7 @@ if [[ "$IS_PI" -eq 1 ]]; then
       warn "no terminal attached to prompt for sudo -- run that command yourself, then re-run this script."
     fi
   else
-    ok "python3-opencv / numpy / picamera2 already importable from the system Python"
+    ok "python3-opencv / numpy / picamera2 / ffmpeg already installed"
   fi
   VENV_FLAGS=(--system-site-packages)
 else

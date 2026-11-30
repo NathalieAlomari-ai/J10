@@ -3,7 +3,7 @@
 Do the steps **in order**. Each one needs the one before it to pass.
 After each step, send the team a photo of the screen and ✅ or ❌.
 
-> ⚠️ **Props OFF for steps 1 to 6.** Always.
+> ⚠️ **Props OFF for steps 1 to 7.** Always.
 
 | Step | What it checks | Result |
 |---|---|---|
@@ -14,7 +14,8 @@ After each step, send the team a photo of the screen and ✅ or ❌.
 | 4 | Human detection: does it see people, how fast | ☐ |
 | 5 | RC brake: the FC gets told what's ahead | ☐ |
 | 6 | Barcode reader | ☐ |
-| 7 | First flights | ☐ |
+| 7 | Live video on the SHM dashboard | ☐ |
+| 8 | First flights | ☐ |
 
 ---
 
@@ -208,9 +209,67 @@ Press Ctrl-C to stop. Photos are in `~/scans`.
 
 ---
 
-## Step 7. First flights
+## Step 7. Live video on the SHM dashboard
 
-**Only when steps 1 to 6 all pass**, and the drone already holds its position well in
+The drone's camera on the SHM screen, through the same media server the DJI drones use.
+The Pi needs WiFi that reaches the UAT server.
+
+**7a. Tell the Pi where the server is (once).** Ask Shafiq for three things: the server's
+**domain**, and the stream **username and password** (`MEDIAMTX_PUBLISH_USER` /
+`MEDIAMTX_PUBLISH_PASS` in the server's `.env`). **Never send the password in a chat**:
+type it straight into the Pi.
+
+```bash
+nano ~/jn10-stream.env
+```
+
+Write these three lines (the real domain, username and password instead of the
+examples), then Ctrl-O, Enter, Ctrl-X:
+
+```
+J10_CV_STREAM_URL=rtmp://uat.example.com:1935
+J10_CV_STREAM_USER=the-username
+J10_CV_STREAM_PASS=the-password
+```
+
+Then lock the file so only you can read it: `chmod 600 ~/jn10-stream.env`
+
+**7b. The drone's stream name.** Every drone needs its own name on the server (the DJI
+drones use their serial number). JN-10's comes from its Pi:
+
+```bash
+./run.sh stream --print-name      # e.g. jn10-3f9a2c41
+```
+
+**Send that name to Shafiq**: he adds it to the SHM dashboard. (To choose a name instead,
+add `J10_CV_STREAM_NAME=...` to the file. It must not be any DJI drone's serial.)
+
+**7c. Quick test.** Stop the camera program first (only one program can use the camera):
+
+```bash
+./run.sh stream
+```
+
+✅ **Pass:** it prints the address and keeps running with no errors, and the video plays
+at the WebRTC address it prints (open it in a browser). Ctrl-C to stop.
+
+❌ **If it stops with "ffmpeg stopped"**: check the domain and the login in
+`~/jn10-stream.env`, then that the Pi reaches the server: `ping <the domain>`.
+
+**7d. With the camera program.** Now just:
+
+```bash
+./run.sh camera
+```
+
+It prints `live video: ON`. The video goes to the server **while** the camera watches for
+obstacles and people. Check the SHM screen shows it.
+
+---
+
+## Step 8. First flights
+
+**Only when steps 1 to 7 all pass**, and the drone already holds its position well in
 **Position** mode (no drifting).
 
 Before the first run:
@@ -236,6 +295,8 @@ Fly in **Position** mode, slowly, toward each target, in this order:
 | You see | It means |
 |---|---|
 | `run ./test1.sh first` | The code isn't installed. Do step 0 |
+| `live video: OFF` | No `~/jn10-stream.env`, or it has no `J10_CV_STREAM_URL`. Step 7a |
+| `live stream down: reconnecting` | The Pi lost the server (WiFi?). It keeps retrying on its own; flying isn't affected |
 | `failed to initialize CV node (camera backend 'picamera2')` | The camera isn't found. Check the ribbon cable, then step 3a |
 | Bridge stuck before `FC HEARTBEAT received` | The Pi can't hear the FC. Step 1 |
 | `Preflight Fail: USB connected` | PX4 won't arm with the Pi on USB. Use TELEM2 for flying ([`docs/fc_setup.md`](docs/fc_setup.md) section 2) |

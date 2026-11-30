@@ -20,3 +20,6 @@ models/
 .idea/
 *.swp
 .DS_Store
+
+# Stream server login (lives in ~/jn10-stream.env on the Pi; never commit it)
+*.env

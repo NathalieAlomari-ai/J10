@@ -5,6 +5,7 @@ for tests that needs neither a camera nor a camera library installed.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Iterator, Optional, Protocol, Sequence
 
@@ -12,6 +13,8 @@ import cv2
 import numpy as np
 
 from .config import CVNodeConfig
+
+log = logging.getLogger("j10.cv_node.camera")
 
 
 class FrameSource(Protocol):
@@ -38,7 +41,11 @@ class PiCamera2Source:
     """
 
     def __init__(self, width: int, height: int, autofocus: bool = False,
-                 rotation_deg: Optional[int] = None):
+                 rotation_deg: Optional[int] = None, stream: Optional[CVNodeConfig] = None):
+        """``stream``: a config with ``stream_url`` set, to also send the live video to the
+        SHM media server (see ``stream.py``). The camera then produces two images per
+        exposure: a ``stream_width`` x ``stream_height`` one for the hardware encoder, and
+        the ``width`` x ``height`` one this source returns."""
         from libcamera import Transform  # noqa: PLC0415 — ships with picamera2
         from picamera2 import Picamera2  # noqa: PLC0415 — see class docstring
 
@@ -47,12 +54,37 @@ class PiCamera2Source:
             raise ValueError(f"camera rotation must be 0 or 180, not {rotation}")
         flip = 1 if rotation == 180 else 0
         self._picam2 = Picamera2()
-        video_config = self._picam2.create_video_configuration(
-            main={"size": (width, height), "format": "RGB888"},
-            transform=Transform(hflip=flip, vflip=flip),
-        )
+        self._streamer = None
+        self._lores = bool(stream and stream.stream_url)
+        if self._lores:
+            if stream.stream_width * height != stream.stream_height * width:
+                log.warning("stream %dx%d and CV %dx%d have different shapes: the CV image "
+                            "comes out stretched", stream.stream_width, stream.stream_height,
+                            width, height)
+            frame_us = int(1_000_000 / stream.stream_fps)
+            # The Pi Zero 2W's ISP only makes the small "lores" image in YUV420.
+            video_config = self._picam2.create_video_configuration(
+                main={"size": (stream.stream_width, stream.stream_height), "format": "YUV420"},
+                lores={"size": (width, height), "format": "YUV420"},
+                controls={"FrameDurationLimits": (frame_us, frame_us)},
+                transform=Transform(hflip=flip, vflip=flip),
+            )
+        else:
+            video_config = self._picam2.create_video_configuration(
+                main={"size": (width, height), "format": "RGB888"},
+                transform=Transform(hflip=flip, vflip=flip),
+            )
         self._picam2.configure(video_config)
         self._picam2.start()
+        if self._lores:
+            from .stream import Streamer  # noqa: PLC0415 — only when streaming
+
+            try:
+                self._streamer = Streamer(self._picam2, stream)
+                self._streamer.start()
+            except Exception:  # noqa: BLE001 — no stream is better than no obstacle avoidance
+                log.exception("live stream not started; the camera keeps working without it")
+                self._streamer = None
         if autofocus:
             # Camera Module 3 only. Its lens otherwise sits at a fixed focus, and a label
             # 30 cm away comes out too soft to decode. Off for navigation, where refocusing
@@ -62,11 +94,16 @@ class PiCamera2Source:
             self._picam2.set_controls({"AfMode": controls.AfModeEnum.Continuous})
 
     def read(self) -> Optional["np.ndarray"]:
+        if self._lores:
+            # Planar YUV420 (I420), 1.5 rows per image row; converting 320x240 is ~1 ms.
+            return cv2.cvtColor(self._picam2.capture_array("lores"), cv2.COLOR_YUV420p2BGR)
         # libcamera names formats by packed-word order, so "RGB888" arrives in memory
         # as B, G, R — already the BGR every FrameSource returns. No conversion needed.
         return self._picam2.capture_array()
 
     def close(self) -> None:
+        if self._streamer is not None:
+            self._streamer.stop()
         self._picam2.stop()
 
 
@@ -158,7 +195,8 @@ def frames_from(source: str, width: int, height: int, autofocus: bool = False) -
 def create_frame_source(config: CVNodeConfig) -> FrameSource:
     if config.camera_backend == "picamera2":
         return PiCamera2Source(config.frame_width, config.frame_height,
-                               rotation_deg=config.camera_rotation_deg)
+                               rotation_deg=config.camera_rotation_deg,
+                               stream=config if config.stream_url else None)
     if config.camera_backend == "opencv":
         return OpenCVCameraSource(config.opencv_device_index, config.frame_width, config.frame_height)
     if config.camera_backend == "synthetic":

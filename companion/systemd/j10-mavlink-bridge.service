@@ -31,7 +31,7 @@ Environment=J10_BRIDGE_BAUD=921600
 Environment=J10_BRIDGE_SETPOINT_RATE_HZ=20
 Environment=J10_BRIDGE_LOG_LEVEL=INFO
 # Uncomment only once bench-verified: keeps this bridge from ever touching flight mode.
-# Environment=J10_BRIDGE_AUTO_REQUEST_OFFBOARD_MODE=false
+# Environment=J10_BRIDGE_AUTO_REQUEST_GUIDED_MODE=false
 
 [Install]
 WantedBy=multi-user.target

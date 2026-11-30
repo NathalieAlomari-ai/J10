@@ -1,5 +1,4 @@
-"""The MAVLink bridge: Pi <-> CUAV V7 Nano (PX4), over USB or a UART, fed by the
-shared-memory adapter. Plain MAVLink, so it also runs against ArduPilot.
+"""The MAVLink bridge: Serial UART <-> CUAV V7 Nano, fed by the shared-memory adapter.
 
 Responsibilities, and nothing else (see module docstring in ``__init__.py``):
 
@@ -12,8 +11,7 @@ Responsibilities, and nothing else (see module docstring in ``__init__.py``):
      gone quiet — send zero velocity (hover) instead. This is the failsafe path and it is
      the default: everything else has to actively earn a non-zero setpoint.
   5. Braking under RC: forward the CV node's obstacle scan as ``OBSTACLE_DISTANCE``, which
-     PX4's collision prevention acts on in Position mode (ArduPilot: obstacle avoidance in
-     Loiter). A missing or stale scan
+     ArduPilot's obstacle avoidance acts on in the pilot's modes. A missing or stale scan
      is sent as "obstacle right ahead" (can't see means don't advance), and every change
      in what's braking the drone goes to the ground station as a ``STATUSTEXT``.
 
@@ -44,9 +42,7 @@ log = logging.getLogger("j10.mavlink_bridge")
 # use vx/vy/vz and yaw_rate. That's every "ignore" bit EXCEPT VX/VY/VZ_IGNORE and
 # YAW_RATE_IGNORE:
 #   X|Y|Z|AX|AY|AZ|YAW = 1+2+4+64+128+256+1024 = 1479 = 0x5C7 = 0b0000010111000111
-# PX4 reads the same bits in Offboard mode (mavlink_receiver.cpp, which also accepts
-# MAV_FRAME_BODY_NED for velocity). This matches the "Velocity + yaw rate" row of the
-# ArduPilot wiki's Guided-mode
+# This matches the "Velocity + yaw rate" row of the ArduPilot wiki's Guided-mode
 # SET_POSITION_TARGET_LOCAL_NED bitmask table — verify it against the current page before
 # first flight (see README references; this constant is worth re-deriving from the enum
 # above rather than trusting a copied bit string, which is exactly how it's written here).
@@ -132,29 +128,23 @@ class MavlinkBridge:
             self._master.target_system, self._master.target_component,
             msg.type, msg.autopilot,
         )
-        log.info("flight controller runs %s", self.autopilot_name(msg.autopilot))
-        if self.config.auto_request_offboard_mode:
-            self._request_offboard_mode(msg.autopilot)
+        if self.config.auto_request_guided_mode:
+            self._request_guided_mode()
 
-    @staticmethod
-    def autopilot_name(autopilot: int) -> str:
-        if autopilot == mavutil.mavlink.MAV_AUTOPILOT_PX4:
-            return "PX4"
-        if autopilot == mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA:
-            return "ArduPilot"
-        return f"an unknown autopilot ({autopilot})"
-
-    def _request_offboard_mode(self, autopilot: int) -> None:
-        # Off by default (see config.auto_request_offboard_mode): mode changes are left to
-        # the human on the ELRS transmitter unless explicitly opted in.
+    def _request_guided_mode(self) -> None:
+        # Off by default (see config.auto_request_guided_mode docstring): mode changes are
+        # left to the human on the ELRS transmitter unless explicitly opted in.
         assert self._master is not None
-        # The mode where the FC follows this bridge's velocity commands.
-        mode = "OFFBOARD" if autopilot == mavutil.mavlink.MAV_AUTOPILOT_PX4 else "GUIDED"
-        log.warning("auto_request_offboard_mode=True — requesting %s mode", mode)
-        try:
-            self._master.set_mode(mode)  # pymavlink picks the PX4 or ArduPilot encoding
-        except Exception:
-            log.exception("could not request %s mode; skipping", mode)
+        log.warning("auto_request_guided_mode=True — requesting GUIDED mode")
+        mode_id = self._master.mode_mapping().get("GUIDED")
+        if mode_id is None:
+            log.error("flight stack does not expose a GUIDED mode mapping; skipping")
+            return
+        self._master.mav.set_mode_send(
+            self._master.target_system,
+            mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
+            mode_id,
+        )
 
     # -- run loop -------------------------------------------------------------------------
 
@@ -281,13 +271,10 @@ class MavlinkBridge:
     def _failsafe_geometry(self) -> tuple:
         if self._obstacle_geometry is not None:
             return self._obstacle_geometry
-        # Same layout as cv_node's proximity.bin_layout: an odd number of whole bins, the
-        # middle one on the nose, so the centers sit on PX4's 5 degree grid.
         cfg = self.config
-        bins = max(1, round(cfg.obstacle_failsafe_hfov_deg / cfg.obstacle_failsafe_bin_deg))
-        bins = min(bins + (1 - bins % 2), OBSTACLE_BINS - (1 - OBSTACLE_BINS % 2))
-        increment = cfg.obstacle_failsafe_bin_deg
-        return (-(bins - 1) / 2.0 * increment, increment, bins, 20, 1000)
+        bins = max(1, min(OBSTACLE_BINS, round(cfg.obstacle_failsafe_hfov_deg / cfg.obstacle_failsafe_bin_deg)))
+        increment = cfg.obstacle_failsafe_hfov_deg / bins
+        return (-cfg.obstacle_failsafe_hfov_deg / 2.0 + increment / 2.0, increment, bins, 20, 1000)
 
     def _compute_obstacles(self) -> ObstacleReport:
         assert self.obstacle_reader is not None
@@ -351,7 +338,7 @@ class MavlinkBridge:
                     self._send_obstacles(self._compute_obstacles())
                 except Exception:
                     # A broken link already reconnects above; this is anything else, and it
-                    # mustn't cost the setpoint stream. The FC drops proximity data
+                    # mustn't cost the setpoint stream. ArduPilot drops proximity data
                     # 0.5 s after the last message.
                     log.exception("failed to send obstacle report")
 

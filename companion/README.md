@@ -124,13 +124,6 @@ journalctl -u j10-mavlink-bridge -f
 
 ## Wiring the Pi to the CUAV V7 Nano
 
-**USB (what JN-10 uses now):** the Pi's micro-USB data port (marked USB, not PWR) to the
-FC's USB port. It shows up as `/dev/ttyACM0`, needs no FC settings, and `./run.sh bridge`
-picks it automatically. PX4 won't arm with USB connected unless `CBRK_USB_CHK=197848`:
-see [`../docs/fc_setup.md`](../docs/fc_setup.md).
-
-**UART (for the finished drone):**
-
 1. Connect a free UART on the V7 Nano (e.g. `TELEM2`/`UART4`, per the CUAV V7 Nano manual's
    pinout — confirm the port before wiring) to the Pi's primary UART: FC-TX → Pi RXD (GPIO
    15 / pin 10), FC-RX → Pi TXD (GPIO 14 / pin 8), GND → GND. **Do not** connect the FC's
@@ -144,16 +137,16 @@ see [`../docs/fc_setup.md`](../docs/fc_setup.md).
    dtoverlay=disable-bt
    ```
    Reboot after either change.
-3. On the FC (PX4), for TELEM2: `MAV_1_CONFIG=102` (TELEM 2), `MAV_1_MODE=2` (Onboard),
-   `SER_TEL2_BAUD=921600`, matching `J10_BRIDGE_BAUD`. (ArduPilot instead:
-   `SERIALx_PROTOCOL=2`, `SERIALx_BAUD=921`.)
+3. On the FC side, set the matching `SERIALx_PROTOCOL=2` (MAVLink2) and `SERIALx_BAUD` to
+   match `J10_BRIDGE_BAUD` (default 921600 → `SERIALx_BAUD=921`) for whichever `SERIALx`
+   maps to the physical port used in step 1.
 
 ## MAVLink reference
 
 Everything below is what `bridge.py` actually sends/relies on. Verify version-sensitive
-values (frame IDs, sensor types) against the current PX4 release before
+values (frame IDs, MSP/rangefinder types) against the current ArduPilot release before
 first flight — MAVLink enum *numeric values* are stable/append-only by spec, but which
-frames and modes a given flight stack version accepts has moved before (see
+frames and modes a given ArduPilot version accepts has moved before (see
 [`../docs/fc_setup.md`](../docs/fc_setup.md) for a prior example with the MTF-01).
 
 | Concept | Value used here | Source |
@@ -163,8 +156,7 @@ frames and modes a given flight stack version accepts has moved before (see
 | Setpoint message | `SET_POSITION_TARGET_LOCAL_NED` (msg id 84) | [MAVLink SET_POSITION_TARGET_LOCAL_NED](https://mavlink.io/en/messages/common.html#SET_POSITION_TARGET_LOCAL_NED) |
 | Coordinate frame | `MAV_FRAME_BODY_NED` = 8 | [MAV_FRAME](https://mavlink.io/en/messages/common.html#MAV_FRAME) |
 | type_mask | `0b0000010111000111` = `1479` = `0x5C7` — see derivation below | [POSITION_TARGET_TYPEMASK](https://mavlink.io/en/messages/common.html#POSITION_TARGET_TYPEMASK), [ArduPilot Copter Commands in Guided Mode](https://ardupilot.org/dev/docs/copter-commands-in-guided-mode.html) (SET_POSITION_TARGET_LOCAL_NED section — lists the same "Velocity + yaw rate" mask as a worked example) |
-| Offboard setpoint watchdog | PX4 leaves Offboard mode after `COM_OF_LOSS_T` (default 1 s) without setpoints (ArduPilot's Guided: a few seconds), which is why the bridge streams continuously (including zeros) rather than only when it has something to say | [PX4 Offboard mode](https://docs.px4.io/main/en/flight_modes/offboard.html), [ArduPilot Guided mode](https://ardupilot.org/copter/docs/ac2_guidedmode.html) |
-| Obstacle data | `OBSTACLE_DISTANCE`, `MAV_FRAME_BODY_FRD`, 5 degree bins centered on the nose; PX4 collision prevention (`CP_DIST`) in Position mode | [OBSTACLE_DISTANCE](https://mavlink.io/en/messages/common.html#OBSTACLE_DISTANCE), [PX4 Collision Prevention](https://docs.px4.io/main/en/computer_vision/collision_prevention.html) |
+| Guided-mode setpoint watchdog | ArduPilot stops trusting an idle offboard stream after a few seconds of silence, which is why the bridge streams continuously (including zeros) rather than only when it has something to say | [ArduPilot Guided mode](https://ardupilot.org/copter/docs/ac2_guidedmode.html), [ArduPilot GCS Failsafe](https://ardupilot.org/copter/docs/gcs-failsafe.html) |
 | Reference implementation | `pymavlink` (ArduPilot's own MAVLink Python bindings, used by `mavproxy`, `DroneKit`, and ArduPilot's own test suite) | [ArduPilot/pymavlink](https://github.com/ArduPilot/pymavlink) |
 
 ### `type_mask` derivation
@@ -281,10 +273,10 @@ without hardware.
 ## Safety posture
 
 This bridge **never arms the vehicle and never changes flight mode by default**
-(`auto_request_offboard_mode: bool = False` in `config.py`). The BOM's ELRS receiver +
+(`auto_request_guided_mode: bool = False` in `config.py`). The BOM's ELRS receiver +
 handheld transmitter is the intended arming/mode authority for PT1 bench and tethered
 testing: manual input outranks autonomy.
-Flip `auto_request_offboard_mode` only once that decision has been made deliberately, not as
+Flip `auto_request_guided_mode` only once that decision has been made deliberately, not as
 a default.
 
 Props-off testing discipline from the top-level README applies: bring up and validate

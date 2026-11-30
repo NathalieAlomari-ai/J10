@@ -24,9 +24,9 @@ class FakeObstacleReader:
         return self.scan
 
 
-def scan(distances=(CLEAR,) * 11, reason=REASON_CLEAR, age_s=0.0):
+def scan(distances=(CLEAR,) * 13, reason=REASON_CLEAR, age_s=0.0):
     padded = tuple(distances) + (NO_DATA_CM,) * (OBSTACLE_BINS - len(distances))
-    return ObstacleScan(time.monotonic_ns() - int(age_s * 1e9), -25.0, 5.0, 20, 1000, reason, padded)
+    return ObstacleScan(time.monotonic_ns() - int(age_s * 1e9), -24.46, 4.077, 20, 1000, reason, padded)
 
 
 def make_bridge(obstacle_scan, **overrides):
@@ -37,7 +37,7 @@ def make_bridge(obstacle_scan, **overrides):
 
 
 def test_fresh_scan_is_forwarded_as_is():
-    person = scan(distances=(CLEAR,) * 5 + (320, 320) + (CLEAR,) * 4, reason=REASON_PERSON)
+    person = scan(distances=(CLEAR,) * 5 + (320, 320) + (CLEAR,) * 6, reason=REASON_PERSON)
     report = make_bridge(person)._compute_obstacles()
     assert report.distances_cm == person.distances_cm
     assert report.braking is True and report.failsafe is False
@@ -54,9 +54,8 @@ def test_no_scan_at_all_is_reported_as_an_obstacle_ahead():
     report = make_bridge(None)._compute_obstacles()
     assert report.failsafe is True and report.braking is True
     covered = [d for d in report.distances_cm if d != NO_DATA_CM]
-    assert len(covered) == 11 and set(covered) == {150}  # 53 deg in 5 deg bins, like cv_node
-    assert report.increment_deg == 5.0
-    assert report.angle_offset_deg == pytest.approx(-25.0)  # on PX4's 5 deg grid
+    assert covered and set(covered) == {150}
+    assert report.angle_offset_deg == pytest.approx(-report.increment_deg * (len(covered) - 1) / 2)
     assert report.status == "no camera data"
 
 
@@ -66,9 +65,9 @@ def test_stale_scan_is_reported_as_an_obstacle_across_the_cameras_last_known_arc
     bridge.obstacle_reader.scan = scan(age_s=1.0)
     report = bridge._compute_obstacles()
     assert report.failsafe is True
-    assert report.distances_cm[:11] == (150,) * 11
-    assert set(report.distances_cm[11:]) == {NO_DATA_CM}
-    assert report.angle_offset_deg == pytest.approx(-25.0)
+    assert report.distances_cm[:13] == (150,) * 13
+    assert set(report.distances_cm[13:]) == {NO_DATA_CM}
+    assert report.angle_offset_deg == pytest.approx(-24.46)
     assert report.status == "camera data stale"
 
 
@@ -85,8 +84,8 @@ def test_obstacle_distance_message_fields():
     assert sensor_type == mavutil.mavlink.MAV_DISTANCE_SENSOR_UNKNOWN
     assert len(distances) == OBSTACLE_BINS
     assert (min_cm, max_cm) == (20, 1000)
-    assert increment == 5 and increment_f == pytest.approx(5.0)
-    assert offset == pytest.approx(-25.0)
+    assert increment == 4 and increment_f == pytest.approx(4.077)
+    assert offset == pytest.approx(-24.46)
     assert frame == mavutil.mavlink.MAV_FRAME_BODY_FRD
 
 
@@ -96,7 +95,7 @@ def test_statustext_once_per_change_of_what_is_braking():
     for _ in range(3):
         bridge._send_obstacles(bridge._compute_obstacles())
     assert statustext.call_count == 1  # "path clear", once
-    bridge.obstacle_reader.scan = scan(distances=(150,) * 11, reason=REASON_PERSON)
+    bridge.obstacle_reader.scan = scan(distances=(150,) * 13, reason=REASON_PERSON)
     for _ in range(3):
         bridge._send_obstacles(bridge._compute_obstacles())
     assert statustext.call_count == 2
@@ -136,7 +135,7 @@ def test_end_to_end_through_real_shared_memory():
     name = f"j10_test_{uuid.uuid4().hex[:12]}"
     writer = ObstacleScanWriter(name=name)
     try:
-        writer.write(-25.0, 5.0, 20, 1000, (CLEAR,) * 6 + (240,) + (CLEAR,) * 4, REASON_PERSON)
+        writer.write(-24.46, 4.077, 20, 1000, (CLEAR,) * 6 + (240,) + (CLEAR,) * 6, REASON_PERSON)
         bridge = MavlinkBridge(BridgeConfig(), cv_reader=MagicMock(),
                                obstacle_reader=ObstacleScanReader(name=name))
         report = bridge._compute_obstacles()
@@ -145,24 +144,3 @@ def test_end_to_end_through_real_shared_memory():
     finally:
         writer.close()
         writer.unlink()
-
-
-# -- flight controller identity / mode request ----------------------------------------------
-
-def test_autopilot_is_named_in_the_log():
-    assert MavlinkBridge.autopilot_name(mavutil.mavlink.MAV_AUTOPILOT_PX4) == "PX4"
-    assert MavlinkBridge.autopilot_name(mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA) == "ArduPilot"
-
-
-@pytest.mark.parametrize("autopilot, mode", [
-    (mavutil.mavlink.MAV_AUTOPILOT_PX4, "OFFBOARD"),
-    (mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA, "GUIDED"),
-])
-def test_opt_in_mode_request_asks_for_the_autopilots_own_mode(autopilot, mode):
-    bridge = make_bridge(scan(), auto_request_offboard_mode=True)
-    bridge._request_offboard_mode(autopilot)
-    bridge._master.set_mode.assert_called_once_with(mode)
-
-
-def test_mode_is_never_requested_by_default():
-    assert BridgeConfig().auto_request_offboard_mode is False

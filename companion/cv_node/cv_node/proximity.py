@@ -1,10 +1,12 @@
-"""Proximity: what the camera sees ahead, turned into distances ArduPilot can brake on.
+"""Proximity: what the camera sees ahead, turned into distances the FC can brake on.
 
-Why this exists: JN-10 is flown by a pilot on RC. In the pilot's modes ArduPilot ignores
-the velocity commands ``CVNode`` writes (those only count in GUIDED). What it does act on,
-in Loiter, is its own obstacle avoidance ("simple avoidance"), fed by proximity data:
-"something at this angle, this far away". Given that, it limits the pilot's stick input
-so the drone stops short of the obstacle, and the pilot keeps control of everything else.
+Why this exists: JN-10 is flown by a pilot on RC. In the pilot's modes the flight
+controller ignores the velocity commands ``CVNode`` writes (those only count in PX4's
+Offboard mode). What PX4 does act on, in Position mode, is its own **collision
+prevention**, fed by proximity data: "something at this angle, this far away". Given
+that, it limits the pilot's stick input so the drone stops short of the obstacle, and the
+pilot keeps control of everything else. (ArduPilot's "simple avoidance" in Loiter takes
+the same message.)
 
 So this module answers "how far is the nearest thing in each direction the camera
 covers?" for the bridge to send as a MAVLink ``OBSTACLE_DISTANCE`` message. The camera's
@@ -18,8 +20,8 @@ Where the distances come from (one camera, so every distance is an estimate):
   instead (shoulders ~0.45 m), whichever is nearer.
 - **"Can't see" or "blocked"**: obstacle avoidance's whole-frame stops (no edges at all,
   or edges everywhere) have no distance. They're reported at ``brake_distance_m``, which
-  must equal ArduPilot's ``AVOID_MARGIN``: an obstacle *at* the margin means "no closer",
-  so the drone holds instead of advancing.
+  must equal PX4's ``CP_DIST``: an obstacle *at* that distance means "no closer", so the
+  drone holds instead of advancing.
 - **Person check unavailable** (detector lagging, or paused because the CPU is hot): the
   path can't be vouched for, so the same: reported at ``brake_distance_m``.
 
@@ -74,12 +76,24 @@ def person_distance_m(detection: Detection, config: CVNodeConfig) -> float:
     return min(by_height, by_width)
 
 
+def bin_layout(hfov_deg: float, bin_deg: float) -> Tuple[int, float, float]:
+    """(bins, increment_deg, angle_offset_deg) covering ``hfov_deg`` straight ahead.
+
+    An odd number of bins of exactly ``bin_deg``, the middle one centered on the nose, so
+    every bin center is a multiple of ``bin_deg``. PX4 keeps its own obstacle map in 5
+    degree bins centered the same way; at the 5 degree default the two line up one to one.
+    The outer bins may reach a little past the edge of the view."""
+    bins = max(1, round(hfov_deg / bin_deg))
+    if bins % 2 == 0:
+        bins += 1
+    return bins, bin_deg, -(bins - 1) / 2.0 * bin_deg
+
+
 class ProximityBuilder:
     def __init__(self, config: CVNodeConfig):
         self.config = config
-        self.bins = max(1, round(config.camera_hfov_deg / config.proximity_bin_deg))
-        self.increment_deg = config.camera_hfov_deg / self.bins
-        self.angle_offset_deg = -config.camera_hfov_deg / 2.0 + self.increment_deg / 2.0
+        self.bins, self.increment_deg, self.angle_offset_deg = bin_layout(
+            config.camera_hfov_deg, config.proximity_bin_deg)
         self.min_distance_cm = 20
         self.max_distance_cm = int(round(config.proximity_max_m * 100))
         self.brake_cm = max(int(round(config.brake_distance_m * 100)), self.min_distance_cm + 1)
@@ -87,10 +101,14 @@ class ProximityBuilder:
         self._held_at = float("-inf")
 
     def _bin_range(self, x_min: float, x_max: float) -> range:
-        # Normalized image x (0 = left edge) to bins: the camera isn't mirrored, so the
-        # left of the image is the drone's left.
-        first = int(max(0.0, x_min) * self.bins)
-        last = int(min(1.0, x_max) * self.bins - 1e-9)
+        # Normalized image x (0 = left edge) to angles, then to every bin the box
+        # overlaps. The camera isn't mirrored: the left of the image is the drone's left.
+        hfov = self.config.camera_hfov_deg
+        left = (max(0.0, x_min) - 0.5) * hfov
+        right = (min(1.0, x_max) - 0.5) * hfov
+        start = self.angle_offset_deg - self.increment_deg / 2.0  # left edge of bin 0
+        first = math.floor((left - start) / self.increment_deg)
+        last = math.ceil((right - start) / self.increment_deg) - 1
         return range(max(first, 0), min(last, self.bins - 1) + 1)
 
     def _people(self, result: DetectionResult, now: float) -> Iterable[Detection]:

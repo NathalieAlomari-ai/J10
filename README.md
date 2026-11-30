@@ -59,7 +59,7 @@ cd J10
 | [`companion/cv_node/`](companion/cv_node/) | The camera program, human detection, RC brake, barcode reader |
 | `companion/j10_shm_protocol/` | How the camera program and the bridge share data |
 | [`docs/bench_test_guide.md`](docs/bench_test_guide.md) | The full technical test guide |
-| [`docs/fc_setup.md`](docs/fc_setup.md) | Flight controller settings (indoor flight, RC brake) |
+| [`docs/fc_setup.md`](docs/fc_setup.md) | PX4 settings for the flight controller (USB, indoor flight, RC brake) |
 
 Technical detail for developers: [`companion/README.md`](companion/README.md) (bridge,
 wiring) and [`companion/cv_node/README.md`](companion/cv_node/README.md) (camera, detection,
@@ -69,7 +69,7 @@ RC brake FC parameters, barcode reader).
 
 | Part | Component |
 |---|---|
-| Flight controller | CUAV V7 Nano (ArduPilot) |
+| Flight controller | CUAV V7 Nano (PX4) |
 | Onboard computer | Raspberry Pi Zero 2W (own 5V/3A power supply), connected to the FC by USB |
 | Camera | Raspberry Pi Camera Module 3, facing forward |
 | Indoor positioning | Micoair MTF-01 (optical flow + distance to the floor) |
@@ -78,14 +78,15 @@ RC brake FC parameters, barcode reader).
 | Motors / ESCs | T-MOTOR F60 PRO V 1950KV, T-MOTOR F45A 6S |
 | Propellers | HQProp Ethix S5 5040, inside prop guards |
 | Radio | ELRS receiver + handheld transmitter |
-| Telemetry | CUAV PW-LINK (WiFi to Mission Planner) |
+| Telemetry | CUAV PW-LINK (WiFi to QGroundControl) |
 
 ## Safety rules
 
 1. **Props off** for every bench test.
 2. **The software never arms the drone or changes its flight mode.** The pilot does, on
    the RC transmitter.
-3. **Stabilize mode turns off all braking.** Keep it on a switch: it's the pilot's way out.
+3. **The brake only works in Position mode.** Altitude and Stabilized modes have no braking:
+   keep one on a switch, it's the pilot's way out.
 
 ## Checks
 

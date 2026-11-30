@@ -53,7 +53,7 @@ class CVNode:
         self._last_stop_reason: Optional[str] = None
         self.frame_source = frame_source or create_frame_source(config)
         self.writer = writer or CVCommandWriter(name=config.shm_name)
-        # Braking under RC: what's ahead, as distances, for the bridge to hand ArduPilot.
+        # Braking under RC: what's ahead, as distances, for the bridge to hand the FC.
         self.proximity = ProximityBuilder(config) if config.rc_brake_enabled else None
         self.obstacle_writer = (
             (obstacle_writer or ObstacleScanWriter(name=config.obstacle_shm_name))

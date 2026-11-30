@@ -11,7 +11,7 @@ from cv_node.config import CVNodeConfig
 from cv_node.detection import Detection
 from cv_node.detection_worker import DetectionResult
 from cv_node.obstacle_avoidance import NavDecision, ZoneDensities
-from cv_node.proximity import ProximityBuilder, person_distance_m
+from cv_node.proximity import ProximityBuilder, bin_layout, person_distance_m
 
 NOW = 1000.0
 CONFIG = CVNodeConfig()
@@ -41,13 +41,33 @@ def clear_cm(scan):
 
 # -- geometry --------------------------------------------------------------------------------
 
-def test_bins_cover_the_camera_view_symmetrically():
+def test_bins_cover_the_camera_view_symmetrically_on_px4s_5_degree_grid():
     builder = ProximityBuilder(CONFIG)
     first = builder.angle_offset_deg
     last = first + (builder.bins - 1) * builder.increment_deg
     assert first == pytest.approx(-last)
-    assert builder.bins * builder.increment_deg == pytest.approx(CONFIG.camera_hfov_deg)
-    assert first - builder.increment_deg / 2 == pytest.approx(-CONFIG.camera_hfov_deg / 2)
+    assert builder.bins % 2 == 1  # one bin centered on the nose
+    assert builder.increment_deg == 5.0
+    assert first % 5.0 == pytest.approx(0.0)  # every bin center on PX4's grid
+    assert builder.bins * builder.increment_deg >= CONFIG.camera_hfov_deg
+
+
+@pytest.mark.parametrize("hfov, bin_deg, expected", [
+    (53.0, 5.0, (11, 5.0, -25.0)),
+    (66.0, 5.0, (13, 5.0, -30.0)),
+    (50.0, 5.0, (11, 5.0, -25.0)),  # 10 rounds to even: one more keeps the nose bin
+    (10.0, 20.0, (1, 20.0, 0.0)),
+])
+def test_bin_layout(hfov, bin_deg, expected):
+    assert bin_layout(hfov, bin_deg) == expected
+
+
+def test_box_maps_to_the_bins_it_overlaps():
+    builder = ProximityBuilder(CONFIG)  # 11 bins of 5 deg, centers -25..+25
+    assert list(builder._bin_range(0.45, 0.55)) == [4, 5, 6]  # -2.65..+2.65 deg: nose bin +- edges
+    assert list(builder._bin_range(0.48, 0.52)) == [5]
+    assert list(builder._bin_range(0.0, 0.05)) == [0]  # left edge of the view
+    assert list(builder._bin_range(0.95, 1.0)) == [10]
 
 
 def test_person_distance_from_box_height():

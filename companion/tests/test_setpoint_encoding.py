@@ -7,9 +7,9 @@ from mavlink_bridge.bridge import (
 )
 
 
-def test_velocity_and_yaw_rate_typemask_matches_ardupilot_wiki_value():
-    # ArduPilot "Copter Commands in Guided Mode" — SET_POSITION_TARGET_LOCAL_NED,
-    # "Velocity + yaw rate" row: 0b0000101111000111 == 1479 == 0x5C7.
+def test_velocity_and_yaw_rate_typemask():
+    # MAVLink POSITION_TARGET_TYPEMASK, velocity + yaw rate (what PX4 OFFBOARD takes):
+    # ignore X|Y|Z|AX|AY|AZ|YAW = 1+2+4+64+128+256+1024 == 1479 == 0x5C7.
     assert _POSITION_TARGET_TYPEMASK_VELOCITY_AND_YAW_RATE == 1479
     assert _POSITION_TARGET_TYPEMASK_VELOCITY_AND_YAW_RATE == 0x5C7
 

@@ -1,5 +1,5 @@
 """ProximityBuilder against hand-built decisions and detections: no camera, model or
-thread. What ArduPilot gets told is ahead, in each case the module docstring lists."""
+thread. What PX4 gets told is ahead, in each case the module docstring lists."""
 
 import math
 
@@ -83,7 +83,7 @@ def test_open_view_without_person_check_is_all_clear():
 
 
 @pytest.mark.parametrize("zone, reason", [("featureless", REASON_FEATURELESS), ("blocked", REASON_BLOCKED)])
-def test_whole_frame_stops_hold_the_drone_at_the_avoid_margin(zone, reason):
+def test_whole_frame_stops_hold_the_drone_at_cp_dist(zone, reason):
     scan = build(zone)
     assert set(scan.distances_cm) == {150}  # brake_distance_m everywhere
     assert scan.reason == reason
@@ -143,7 +143,7 @@ def test_person_is_held_after_a_missed_detection_then_released():
     assert gone.reason == REASON_CLEAR
 
 
-def test_distances_stay_inside_what_ardupilot_accepts():
+def test_distances_stay_inside_what_px4_accepts():
     point_blank = person(x_min=0.0, x_max=1.0, y_min=0.0, y_max=1.0)  # ~0.45 m
     scan = build(person_check=True, detection=result(point_blank))
     assert min(scan.distances_cm) > scan.min_distance_cm

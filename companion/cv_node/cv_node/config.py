@@ -30,6 +30,11 @@ class CVNodeConfig:
     # a Pi Zero 2W with no GPU-accelerated OpenCV build.
     frame_width: int = 320
     frame_height: int = 240
+    # How the Pi camera is mounted: 180 = upside down, which is how it sits on JN-10
+    # (check with ``rpicam-still --rotation 180``). Applied by libcamera in the ISP, so
+    # free; only 0 and 180 are possible. Without it, left and right swap in every
+    # obstacle direction and the person detector sees people upside down.
+    camera_rotation_deg: int = 180
 
     # --- vision loop rate ---------------------------------------------------------------
     # Deliberately slower than mavlink_bridge's 20 Hz setpoint rate, a two-rate
@@ -120,8 +125,8 @@ class CVNodeConfig:
 
     # --- braking while the pilot flies by RC (see proximity.py) ---------------------------
     # Writes what the camera sees ahead as distances to a second shared-memory segment;
-    # the bridge forwards them to ArduPilot, whose obstacle avoidance brakes the pilot's
-    # stick input in Loiter. Needs the FC set up for it: README "Braking under RC".
+    # the bridge forwards them to PX4, whose Collision Prevention brakes the pilot's
+    # stick input in Position mode. Needs the FC set up for it: docs/fc_setup.md.
     rc_brake_enabled: bool = True
     obstacle_shm_name: str = "j10_cv_obstacles"
     # The camera's field of view as cv_node captures it. Camera Module 3 (standard lens)
@@ -135,7 +140,8 @@ class CVNodeConfig:
     # Nothing is reported beyond this: a person estimated farther away is "clear".
     proximity_max_m: float = 10.0
     # Where "can't see" / "blocked" / "person check unavailable" are reported. Must equal
-    # the FC's AVOID_MARGIN: an obstacle at the margin holds the drone where it is.
+    # 0.1 m under the FC's CP_DIST (1.6): an obstacle just inside CP_DIST holds the
+    # drone where it is (docs/fc_setup.md).
     brake_distance_m: float = 1.5
     # Person size for estimating distance from a box (see proximity.py). Someone shorter
     # than this (seated, a child) reads as farther than they are, so the drone brakes

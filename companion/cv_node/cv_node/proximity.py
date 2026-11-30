@@ -1,8 +1,8 @@
-"""Proximity: what the camera sees ahead, turned into distances ArduPilot can brake on.
+"""Proximity: what the camera sees ahead, turned into distances PX4 can brake on.
 
-Why this exists: JN-10 is flown by a pilot on RC. In the pilot's modes ArduPilot ignores
-the velocity commands ``CVNode`` writes (those only count in GUIDED). What it does act on,
-in Loiter, is its own obstacle avoidance ("simple avoidance"), fed by proximity data:
+Why this exists: JN-10 is flown by a pilot on RC. In the pilot's modes PX4 ignores the
+velocity commands ``CVNode`` writes (those only count in OFFBOARD). What it does act on,
+in Position mode, is its Collision Prevention (``CP_DIST`` > 0), fed by obstacle data:
 "something at this angle, this far away". Given that, it limits the pilot's stick input
 so the drone stops short of the obstacle, and the pilot keeps control of everything else.
 
@@ -18,7 +18,7 @@ Where the distances come from (one camera, so every distance is an estimate):
   instead (shoulders ~0.45 m), whichever is nearer.
 - **"Can't see" or "blocked"**: obstacle avoidance's whole-frame stops (no edges at all,
   or edges everywhere) have no distance. They're reported at ``brake_distance_m``, which
-  must equal ArduPilot's ``AVOID_MARGIN``: an obstacle *at* the margin means "no closer",
+  must sit 0.1 m inside PX4's ``CP_DIST`` (1.5 vs 1.6): an obstacle just inside it means "no closer",
   so the drone holds instead of advancing.
 - **Person check unavailable** (detector lagging, or paused because the CPU is hot): the
   path can't be vouched for, so the same: reported at ``brake_distance_m``.

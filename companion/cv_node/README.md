@@ -158,18 +158,18 @@ and UART access for no benefit a venv doesn't already give.
 
 ## Braking under RC
 
-JN-10 is flown by a pilot on RC. In the pilot's modes ArduPilot ignores the velocity
-commands above (those only count in GUIDED), so the stops above do nothing for an RC
+JN-10 is flown by a pilot on RC. In the pilot's modes PX4 ignores the velocity
+commands above (those only count in OFFBOARD), so the stops above do nothing for an RC
 flight on their own. This is what does: cv_node also reports **what it sees ahead, as
 distances**, and the bridge sends them to the FC as MAVLink `OBSTACLE_DISTANCE`.
-ArduPilot's own obstacle avoidance then **limits the pilot's stick input in Loiter** so
+PX4's **Collision Prevention** then **limits the pilot's stick input in Position mode** so
 the drone stops short of the obstacle. The pilot keeps every other direction and can
 always back away.
 
 | cv_node sees | Reported to the FC as | Ground station shows |
 |---|---|---|
 | A person | An obstacle at their estimated distance, in their direction | `JN10 brake: person ahead` |
-| Blank view (blank wall up close, covered lens, dark) | An obstacle at `AVOID_MARGIN` across the whole view | `JN10 brake: can't see (blank view)` |
+| Blank view (blank wall up close, covered lens, dark) | An obstacle at `brake_distance_m` (just inside `CP_DIST`) across the whole view | `JN10 brake: can't see (blank view)` |
 | Edges everywhere | The same | `JN10 brake: obstacle ahead` |
 | Detector lagging or paused (CPU hot) | The same | `JN10 brake: person check unavailable` |
 | cv_node not running, or its data stale (the bridge decides this) | The same | `JN10 brake: no camera data` / `camera data stale` |
@@ -180,29 +180,27 @@ On by default (`J10_CV_RC_BRAKE_ENABLED`, `J10_BRIDGE_RC_BRAKE_ENABLED`). The lo
 so it's an estimate). It only covers what the camera sees: **straight ahead, about 53
 degrees wide.** Sideways, backwards, up and down are not covered.
 
-### Flight controller parameters
+### Flight controller parameters (PX4)
 
-Set these in Mission Planner (Config → Full Parameter List), then reboot the FC.
-Parameter names are ArduPilot Copter 4.1+; check them against your firmware.
+Set these in QGroundControl (Vehicle Setup → Parameters), then reboot the FC. Full list,
+including indoor flight without GPS: [`docs/fc_setup.md`](../../docs/fc_setup.md).
 
 | Parameter | Value | Why |
 |---|---|---|
-| `PRX1_TYPE` | `2` (MAVLink) | Take proximity data from the companion computer |
-| `AVOID_ENABLE` | `2` (or `3` to keep the fence too) | Use proximity data for avoidance |
-| `AVOID_MARGIN` | `1.5` | Stop this far from an obstacle. **Must equal `J10_CV_BRAKE_DISTANCE_M` (default 1.5)** |
-| `AVOID_BEHAVE` | `1` (Stop) | Stop at the margin, instead of sliding along the obstacle |
-| `AVOID_BACKUP_SPD` | `0` | Don't back away on its own. "Can't see" is reported *at* the margin; with this on, the drone would back away from a covered lens |
+| `CP_DIST` | `1.6` | Stop this far from an obstacle. **Must be `J10_CV_BRAKE_DISTANCE_M` + 0.1** (default 1.5 → 1.6): see `docs/fc_setup.md` for why. `-1` = off |
+| `CP_GO_NO_DATA` | `1` | The camera only covers ahead. With `0`, PX4 also refuses to move sideways/backward, where it has no data |
+| `CP_GUIDE_ANG` | `0` | Stop at the obstacle, instead of sliding along it |
+| `CP_DELAY` | `0.4` (default) | Sensor + bridge delay PX4 allows for. Raise it if the drone stops late |
 
-**Fly in Loiter.** That's the mode the braking is built for, and it needs the optical
-flow (MTF-01) holding position well first. In AltHold, ArduPilot's avoidance doesn't
-stop at the margin, it leans the drone away from anything inside `AVOID_DIST_MAX`. That
-includes the "can't see" reports, so a covered lens in AltHold pushes the drone
-backwards. **Stabilize has no avoidance at all**: it's the pilot's way out if the
-braking ever gets in the way (camera broken, a false brake that won't clear).
+**Fly in Position mode.** That's the only mode Collision Prevention works in, and it
+needs the optical flow (MTF-01) holding position well first. **Altitude and Stabilized
+have no braking at all**: they're the pilot's way out if the braking ever gets in the way
+(camera broken, a false brake that won't clear).
 
-With `PRX1_TYPE=2`, ArduPilot won't arm without proximity data ("PreArm: PRX1: No
-Data"): start the bridge first. The bridge sends "can't see" even with cv_node down, so
-the drone arms, but it won't advance in Loiter until the camera works.
+PX4 arms without obstacle data, but in Position mode it then **won't move horizontally
+at all** ("No obstacle data, not moving") and switches to Hold after 5 s. Start the
+bridge first. The bridge sends "can't see" even with cv_node down, so the drone can still
+back away and fly sideways, but it won't advance until the camera works.
 
 ### Camera field of view
 
@@ -215,7 +213,7 @@ side, the field of view is `2 x atan(x / 2)`. 1.0 m means 53 deg.
 
 | Setting | Default | |
 |---|---|---|
-| `J10_CV_BRAKE_DISTANCE_M` | 1.5 | Where "can't see"/"blocked" is reported. Keep equal to `AVOID_MARGIN` |
+| `J10_CV_BRAKE_DISTANCE_M` | 1.5 | Where "can't see"/"blocked" is reported. Keep 0.1 under `CP_DIST` |
 | `J10_CV_PROXIMITY_MAX_M` | 10 | A person estimated farther than this is ignored |
 | `J10_CV_PERSON_HEIGHT_M` | 1.7 | Someone shorter (seated, a child) reads as farther: lower it to brake earlier for them |
 | `J10_BRIDGE_OBSTACLE_STALE_TIMEOUT_S` | 0.4 | Scan older than this: the bridge reports "can't see" |
@@ -301,7 +299,7 @@ cv_node/
 │   ├── detection.py             # Detector / TFLiteDetector / parse_ssd_outputs
 │   ├── detection_worker.py      # DetectionWorker — background thread, rate ceiling, thermal gate
 │   ├── detection_output.py      # DetectionPublisher — log, status JSON, snapshots
-│   ├── person_guard.py          # PersonGuard — a person in the path stops the drone (GUIDED)
+│   ├── person_guard.py          # PersonGuard — a person in the path stops the drone (OFFBOARD)
 │   ├── proximity.py             # ProximityBuilder — what's ahead, as distances, for RC braking
 │   ├── detect_cli.py            # `j10-detect` — run the detector by itself
 │   ├── fetch_model.py           # `j10-fetch-model` — download the model into models/

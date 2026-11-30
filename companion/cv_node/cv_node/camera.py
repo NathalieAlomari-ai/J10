@@ -37,12 +37,19 @@ class PiCamera2Source:
     everywhere else; only actually *constructing* this class requires the real hardware.
     """
 
-    def __init__(self, width: int, height: int, autofocus: bool = False):
+    def __init__(self, width: int, height: int, autofocus: bool = False,
+                 rotation_deg: Optional[int] = None):
+        from libcamera import Transform  # noqa: PLC0415 — ships with picamera2
         from picamera2 import Picamera2  # noqa: PLC0415 — see class docstring
 
+        rotation = camera_rotation() if rotation_deg is None else rotation_deg
+        if rotation not in (0, 180):
+            raise ValueError(f"camera rotation must be 0 or 180, not {rotation}")
+        flip = 1 if rotation == 180 else 0
         self._picam2 = Picamera2()
         video_config = self._picam2.create_video_configuration(
-            main={"size": (width, height), "format": "RGB888"}
+            main={"size": (width, height), "format": "RGB888"},
+            transform=Transform(hflip=flip, vflip=flip),
         )
         self._picam2.configure(video_config)
         self._picam2.start()
@@ -112,6 +119,12 @@ class SyntheticFrameSource:
 _IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp"}
 
 
+def camera_rotation() -> int:
+    """The Pi camera's mounting (``J10_CV_CAMERA_ROTATION_DEG``, default 180 on JN-10).
+    The command-line tools have no CVNodeConfig of their own, so they read it here."""
+    return CVNodeConfig.from_env().camera_rotation_deg
+
+
 def frames_from(source: str, width: int, height: int, autofocus: bool = False) -> Iterator["np.ndarray"]:
     """Frames for the command-line tools (``j10-detect``, ``j10-scan``): ``"picamera2"``
     for the Pi camera, an image file (one frame), a video file, or a webcam index."""
@@ -144,7 +157,8 @@ def frames_from(source: str, width: int, height: int, autofocus: bool = False) -
 
 def create_frame_source(config: CVNodeConfig) -> FrameSource:
     if config.camera_backend == "picamera2":
-        return PiCamera2Source(config.frame_width, config.frame_height)
+        return PiCamera2Source(config.frame_width, config.frame_height,
+                               rotation_deg=config.camera_rotation_deg)
     if config.camera_backend == "opencv":
         return OpenCVCameraSource(config.opencv_device_index, config.frame_width, config.frame_height)
     if config.camera_backend == "synthetic":

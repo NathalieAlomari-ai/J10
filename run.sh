@@ -7,9 +7,12 @@
 #   ./run.sh camera   the camera: obstacles + people, and the RC brake
 #   ./run.sh detect   human detection by itself: is it seeing people, and how fast?
 #   ./run.sh scan     the barcode reader
+#   ./run.sh stream   live video to the SHM dashboard by itself (camera program off)
 #
 # Each one runs until Ctrl-C. Settings can still be changed the usual way, e.g.
 #   J10_BRIDGE_SERIAL_PORT=/dev/serial0 ./run.sh bridge
+# The live video's server and login live in ~/jn10-stream.env, never in git. With it,
+# ./run.sh camera also streams.
 #
 # Step-by-step testing: TESTING.md.
 
@@ -23,7 +26,7 @@ say() { printf '\033[36m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[31mERROR\033[0m %s\n' "$*" >&2; exit 1; }
 
 usage() {
-  sed -n '3,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '3,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -31,6 +34,16 @@ usage() {
 [[ -f "$VENV/bin/activate" ]] || die "not installed yet: run ./test1.sh first"
 # shellcheck disable=SC1091
 source "$VENV/bin/activate"
+
+# The live video's server and login (J10_CV_STREAM_URL, _USER, _PASS): kept on this Pi
+# only, because the password must never go into git or a chat. TESTING.md step 7.
+STREAM_ENV="$HOME/jn10-stream.env"
+if [[ -f "$STREAM_ENV" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$STREAM_ENV"
+  set +a
+fi
 
 # Human detection needs the model file and the TFLite runtime. Both are optional
 # downloads, so check instead of failing halfway through startup.
@@ -68,6 +81,11 @@ case "$what" in
     else
       say "camera: obstacles + RC brake. Human detection OFF (model not installed: see TESTING.md step 4)"
     fi
+    if [[ -n "${J10_CV_STREAM_URL:-}" ]]; then
+      say "live video: ON, to the SHM server (name: $(j10-stream --print-name))"
+    else
+      say "live video: OFF (no ~/jn10-stream.env: see TESTING.md step 7)"
+    fi
     exec j10-cv-node "$@"
     ;;
   detect)
@@ -86,6 +104,10 @@ case "$what" in
     fi
     say "results go to ~/scans.jsonl, photos to ~/scans"
     exec j10-scan picamera2 "${args[@]}" "$@"
+    ;;
+  stream)
+    [[ -n "${J10_CV_STREAM_URL:-}" ]] || die "no server set: create ~/jn10-stream.env (TESTING.md step 7)"
+    exec j10-stream "$@"
     ;;
   -h|--help|help) usage 0 ;;
   *) printf 'unknown program: %s\n\n' "$what" >&2; usage 1 ;;

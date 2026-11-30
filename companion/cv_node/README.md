@@ -284,6 +284,49 @@ or without leading zeros: an EAN-13 in the list matches the same product read fr
 reads. zxing-cpp ships prebuilt for **64-bit** Raspberry Pi OS only; `uname -m` should
 say `aarch64`.
 
+## Live video to the SHM dashboard
+
+The drone's camera on the SHM screen, through **the same media server the DJI drones
+use**. A DJI drone's RC pushes RTMP to `rtmp://<UAT server>:1935/<drone serial>`; JN-10's
+Pi pushes to `rtmp://<UAT server>:1935/<JN-10's stream name>`. mediamtx then serves it
+like any other stream:
+
+```
+Pi camera ─► hardware H.264 ─► RTMP ─► mediamtx (UAT) ─┬─ WebRTC  <server>:8889/<name>  ─► SHM live view
+                                                         └─ HLS     <server>:8888/<name>/index.m3u8 ─► AI
+```
+
+**One camera, two jobs.** Only one program can open the camera, and the CV node has it,
+so the CV node streams (`stream.py`). Each exposure, the camera's ISP makes a 960x720
+image for the Pi's hardware H.264 encoder and a 320x240 copy for obstacle avoidance and
+detection. Both are 4:3 from the same sensor crop, so `camera_hfov_deg` doesn't change.
+The CPU cost is small: the encoding is in hardware, and ffmpeg only repackages it as RTMP
+(`-c copy`).
+
+**It never gets in the way of flying.** If the WiFi drops or the server goes away, a
+background thread reconnects with a growing pause (5 s up to 60 s), and a stream that
+can't start is logged, never raised into the vision loop.
+
+**Setup** (TESTING.md step 7): the server and its publish login go in
+`~/jn10-stream.env` on the Pi, which `run.sh` reads. They never go in git, and the
+password is never logged.
+
+| Setting | Default | |
+|---|---|---|
+| `J10_CV_STREAM_URL` | (off) | `rtmp://<server>:1935`. Empty = no stream |
+| `J10_CV_STREAM_NAME` | `jn10-<Pi serial>` | The stream's name on the server. Must not clash with a DJI drone's serial (two streams on one name cut each other off). `j10-stream --print-name` shows it |
+| `J10_CV_STREAM_USER` / `_PASS` | (none) | mediamtx's publish login, sent as `?user=...&pass=...` |
+| `J10_CV_STREAM_WIDTH` / `_HEIGHT` | 960 x 720 | Keep it 4:3, like the CV's 320x240 |
+| `J10_CV_STREAM_FPS` | 25 | Also the keyframe interval: a viewer joining waits at most 1 s |
+| `J10_CV_STREAM_BITRATE_KBPS` | 2000 | About 2 Mbit/s of WiFi |
+
+`j10-stream` (`./run.sh stream`) is a quick test without the CV node: `rpicam-vid` piped
+into ffmpeg, the camera straight to the server. Needs `sudo apt install ffmpeg`
+(`test1.sh` offers it).
+
+Showing the stream in the SHM screen and linking it to the drone is the backend's job:
+send it the stream name.
+
 ## Layout
 
 ```
@@ -307,6 +350,7 @@ cv_node/
 │   ├── gs1.py                   # parse_gs1 — product ID, batch, expiry out of a GS1 code
 │   ├── inventory.py             # check_product — expired / expiring soon / ok
 │   ├── scan_cli.py              # `j10-scan` — read products, report, log for a dashboard
+│   ├── stream.py                # Streamer + `j10-stream` — live video to the SHM media server
 │   └── __main__.py              # `j10-cv-node` console script
 └── tests/                       # pytest — no camera or hardware required
 ```

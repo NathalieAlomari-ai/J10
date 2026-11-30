@@ -26,6 +26,8 @@ Three programs run on the Raspberry Pi on the drone:
  Camera ──► CAMERA PROGRAM ──► BRIDGE ──USB──► Flight controller ──► motors
             sees obstacles      translates
             and people          + safety stop
+               │
+               └──WiFi, RTMP──► media server (same as DJI) ──► SHM live view + AI
 
  Camera ──► BARCODE READER ──► list of products (expired / OK) ──► dashboard (later)
 ```
@@ -33,7 +35,7 @@ Three programs run on the Raspberry Pi on the drone:
 | Program | Start it with | Its job |
 |---|---|---|
 | **Bridge** | `./run.sh bridge` | Talks to the flight controller. If the camera program freezes or crashes, it tells the flight controller to stop |
-| **Camera program** | `./run.sh camera` | Looks for obstacles and people 8 times a second. Tells the flight controller what's ahead, so it brakes |
+| **Camera program** | `./run.sh camera` | Looks for obstacles and people 8 times a second. Tells the flight controller what's ahead, so it brakes. Also sends the live video to the SHM dashboard, when it's set up (TESTING.md step 7) |
 | **Barcode reader** | `./run.sh scan` | Reads barcodes and checks expiry dates |
 
 **Safety rule everywhere:** if the drone can't see (camera covered, program crashed,

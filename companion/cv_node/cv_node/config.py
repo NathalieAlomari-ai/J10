@@ -5,7 +5,7 @@ plain dataclass, overridable by ``J10_CV_*`` environment variables, no config-fi
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 
@@ -148,6 +148,24 @@ class CVNodeConfig:
     # later for them: lower person_height_m if that matters more than early braking.
     person_height_m: float = 1.7
     person_width_m: float = 0.45
+
+    # --- live video to the SHM dashboard (see stream.py) ---------------------------------
+    # The media server, e.g. rtmp://<UAT server>:1935: the same mediamtx the DJI drones
+    # push to. Empty = no stream. Kept out of git: set it in ~/jn10-stream.env (run.sh
+    # reads it), see TESTING.md.
+    stream_url: str = ""
+    # The stream's name on the server: the last part of the address, like a DJI drone's
+    # serial. Must not clash with any other drone's. Empty = jn10-<this Pi's serial>.
+    stream_name: str = ""
+    # The server's publish login, if it has one. Never logged (repr=False).
+    stream_user: str = field(default="", repr=False)
+    stream_pass: str = field(default="", repr=False)
+    # 4:3 like the 320x240 frames the CV uses, so both come from the same crop of the
+    # sensor and the camera's field of view (camera_hfov_deg) stays the same.
+    stream_width: int = 960
+    stream_height: int = 720
+    stream_fps: int = 25
+    stream_bitrate_kbps: int = 2000
 
     log_level: str = "INFO"
 

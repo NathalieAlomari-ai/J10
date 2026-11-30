@@ -34,6 +34,7 @@ j10-cv-node = "cv_node.__main__:main"
 j10-detect = "cv_node.detect_cli:main"
 j10-fetch-model = "cv_node.fetch_model:main"
 j10-scan = "cv_node.scan_cli:main"
+j10-stream = "cv_node.stream:main"
 
 [tool.setuptools]
 packages = ["cv_node"]

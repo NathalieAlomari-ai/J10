@@ -94,7 +94,26 @@ class CVNodeConfig:
     detect_score_threshold: float = 0.5
     # A ceiling, not a target: inference runs on its own thread and never faster than
     # this, so the Pi Zero 2W isn't pinned at 100% CPU just because frames are available.
-    detect_max_rate_hz: float = 2.0
+    # 1 Hz, not 2: inference is most of the Pi's CPU load and heat (~150 ms each on a
+    # Zero 2W), and the drone only has to stop for people inside brake_distance_m (1 m).
+    # The cost is up to ~1 s more before a person who walks in is seen.
+    detect_max_rate_hz: float = 1.0
+    # Skip inference while the picture hasn't changed since the last one: the previous
+    # result still describes it, so it's re-issued as fresh instead (see
+    # detection_worker.py "Skipping unchanged frames"). Hovering in a still room, the
+    # detector then hardly runs; moving, the picture always changes and it runs at
+    # detect_max_rate_hz as before. Off = run inference at every opportunity.
+    detect_skip_unchanged: bool = True
+    # "Changed": more than detect_change_frac of a small grayscale copy of the frame
+    # differs by more than detect_change_pixel_delta (0-255) from the frame the detector
+    # last ran on. A person 5 m away covers ~4% of the frame, 3 m ~11%; camera noise and
+    # auto-exposure flicker stay well under both. Set low on purpose: a false "changed"
+    # only costs one inference, a false "unchanged" re-issues an old answer.
+    detect_change_frac: float = 0.01
+    detect_change_pixel_delta: int = 20
+    # Run the detector at least this often even when nothing changed, so a person it
+    # missed in one frame isn't missed for as long as the room stays still.
+    detect_recheck_s: float = 3.0
     # Of the Zero 2W's 4 cores — leaves the vision loop and mavlink_bridge their own.
     detect_threads: int = 2
     # Detection pauses at/above the first and resumes at/below the second (hysteresis).

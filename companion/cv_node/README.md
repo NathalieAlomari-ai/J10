@@ -143,8 +143,16 @@ startup error rather than a person stop that silently never fires.
 The Zero 2W throttles itself at 80 °C and has 512 MB of RAM, so detection is built to stay
 well inside both:
 
-- **Rate ceiling** — `J10_CV_DETECT_MAX_RATE_HZ` (default `2`). The detection thread
+- **Rate ceiling** — `J10_CV_DETECT_MAX_RATE_HZ` (default `1`). The detection thread
   idles between inferences rather than running back-to-back.
+- **Skip unchanged pictures** — `J10_CV_DETECT_SKIP_UNCHANGED` (default `1`). Before each
+  inference, a small grayscale copy of the frame is compared with the frame the detector
+  last ran on. If less than `J10_CV_DETECT_CHANGE_FRAC` (default `0.01`) of it changed by
+  more than `J10_CV_DETECT_CHANGE_PIXEL_DELTA` (default `20` of 255), the last answer is
+  re-issued as fresh (`reused: true` in the status JSON) and no inference runs. The
+  detector still runs at least every `J10_CV_DETECT_RECHECK_S` (default `3`). Hovering in
+  a still room it hardly runs; flying, the picture always changes and it runs at the rate
+  ceiling. Why this is safe: `cv_node/detection_worker.py`, "Skipping unchanged frames".
 - **Two of four cores** — `J10_CV_DETECT_THREADS` (default `2`).
 - **Thermal gate** — inference stops at `J10_CV_DETECT_TEMP_PAUSE_C` (default `75`) and
   resumes at `J10_CV_DETECT_TEMP_RESUME_C` (default `68`). Obstacle avoidance keeps

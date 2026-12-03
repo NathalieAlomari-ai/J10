@@ -63,12 +63,13 @@ class DetectionPublisher:
         self._log_changes(result)
         if self._status_path is not None:
             self._write_status(result)
-        if self._snapshot_dir is not None and result.detections:
+        # Not for a re-issued result: same picture, same answer as the last snapshot.
+        if self._snapshot_dir is not None and result.detections and not result.reused:
             self._maybe_snapshot(result, frame)
 
     def _log_changes(self, result: DetectionResult) -> None:
-        # One line when what's in view changes, not one per inference: at 2 Hz a person
-        # standing in frame would otherwise be 120 identical lines a minute.
+        # One line when what's in view changes, not one per result: a person standing in
+        # frame would otherwise be a line a second, or four with re-issued results.
         summary = Counter(d.label for d in result.detections)
         if summary == self._last_summary:
             return

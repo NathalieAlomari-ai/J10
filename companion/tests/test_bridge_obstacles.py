@@ -144,3 +144,14 @@ def test_end_to_end_through_real_shared_memory():
     finally:
         writer.close()
         writer.unlink()
+
+
+def test_bridge_speaks_mavlink2_even_if_the_fc_never_does():
+    # JN-10's PX4 has MAV_PROTO_VER=1: pymavlink would stay on v1, where
+    # OBSTACLE_DISTANCE (id 330) can't be sent at all.
+    from pymavlink import mavutil
+
+    import mavlink_bridge.bridge  # noqa: F401  (importing it is what switches)
+
+    assert mavutil.mavlink20()
+    assert hasattr(mavutil.mavlink.MAVLink, "obstacle_distance_send")

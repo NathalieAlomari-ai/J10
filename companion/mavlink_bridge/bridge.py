@@ -26,6 +26,7 @@ References for every MAVLink message/enum/bitmask used below are in ``README.md`
 from __future__ import annotations
 
 import logging
+import os
 import struct
 import threading
 import time
@@ -36,6 +37,15 @@ from j10_shm_protocol import NO_DATA_CM, OBSTACLE_BINS, REASON_TEXT, CVCommandRe
 from pymavlink import mavutil
 
 from .config import BridgeConfig
+
+# MAVLink 2 from the start. pymavlink begins in MAVLink 1 and only switches once it hears
+# a v2 packet, but JN-10's PX4 has MAV_PROTO_VER=1 and never sends one, so the bridge
+# would stay on v1 forever, and OBSTACLE_DISTANCE (id 330) doesn't exist in v1: every
+# obstacle report failed on the real drone (SITL speaks v2, which hid it). PX4 reads v2
+# whatever MAV_PROTO_VER says. This must run before any connection is opened.
+if not mavutil.mavlink20():
+    os.environ["MAVLINK20"] = "1"
+    mavutil.set_dialect(mavutil.current_dialect)
 
 # PX4 settings the RC brake depends on: (param, check, what goes wrong otherwise).
 # CBRK_USB_CHK is only checked when the bridge is on the FC's USB port.

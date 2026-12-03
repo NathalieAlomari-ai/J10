@@ -85,7 +85,7 @@ def test_open_view_without_person_check_is_all_clear():
 @pytest.mark.parametrize("zone, reason", [("featureless", REASON_FEATURELESS), ("blocked", REASON_BLOCKED)])
 def test_whole_frame_stops_hold_the_drone_at_cp_dist(zone, reason):
     scan = build(zone)
-    assert set(scan.distances_cm) == {150}  # brake_distance_m everywhere
+    assert set(scan.distances_cm) == {100}  # brake_distance_m everywhere
     assert scan.reason == reason
 
 
@@ -110,10 +110,10 @@ def test_other_classes_are_ignored():
     assert scan.reason == REASON_CLEAR
 
 
-@pytest.mark.parametrize("detection", [None, result(at=NOW - 2.0), result(thermal_paused=True)])
+@pytest.mark.parametrize("detection", [None, result(at=NOW - 2.5), result(thermal_paused=True)])  # 2.5 s: older than detect_max_result_age_s
 def test_person_check_unavailable_holds_the_drone(detection):
     scan = build(person_check=True, detection=detection)
-    assert set(scan.distances_cm) == {150}
+    assert set(scan.distances_cm) == {100}
     assert scan.reason == REASON_PERSON_CHECK_UNAVAILABLE
 
 
@@ -122,7 +122,7 @@ def test_nearest_obstacle_decides_the_reason():
     scan = build("featureless", person_check=True, detection=result(close))
     assert min(scan.distances_cm) == pytest.approx(75, abs=2)
     assert scan.reason == REASON_PERSON
-    assert max(scan.distances_cm) == 150  # the rest of the view: still "can't see"
+    assert max(scan.distances_cm) == 100  # the rest of the view: still "can't see"
 
 
 def test_a_farther_person_does_not_hide_a_nearer_stop():
@@ -134,12 +134,13 @@ def test_a_farther_person_does_not_hide_a_nearer_stop():
 
 
 def test_person_is_held_after_a_missed_detection_then_released():
-    builder = ProximityBuilder(CONFIG)  # detect_person_hold_s = 2.0
+    builder = ProximityBuilder(CONFIG)
+    hold = CONFIG.detect_person_hold_s
     seen = builder.build(decision(), NOW, person_check=True, detection=result(person(), at=NOW))
     assert seen.reason == REASON_PERSON
     missed = builder.build(decision(), NOW + 1.0, person_check=True, detection=result(at=NOW + 1.0))
     assert missed.distances_cm == seen.distances_cm
-    gone = builder.build(decision(), NOW + 2.5, person_check=True, detection=result(at=NOW + 2.5))
+    gone = builder.build(decision(), NOW + hold + 0.5, person_check=True, detection=result(at=NOW + hold + 0.5))
     assert gone.reason == REASON_CLEAR
 
 

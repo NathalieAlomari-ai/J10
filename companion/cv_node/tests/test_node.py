@@ -289,7 +289,7 @@ def test_blank_view_is_reported_to_the_fc_as_an_obstacle_at_the_margin():
     node.run(max_iterations=1)
     distances, reason = node.obstacle_writer.scans[-1]
     assert reason == REASON_FEATURELESS
-    assert set(distances[:node.proximity.bins]) == {150}
+    assert set(distances[:node.proximity.bins]) == {100}
 
 
 def test_person_ahead_is_reported_to_the_fc_with_a_distance():

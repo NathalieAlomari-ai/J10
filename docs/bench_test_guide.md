@@ -277,13 +277,13 @@ The FC won't move anything with props off, but it shows what it's being told:
    OBSTACLE_DISTANCE** (or the obstacle overlay on the fly view, if your QGC shows it).
 2. **Nothing in front of the camera**: messages show `JN10: path clear`;
    `OBSTACLE_DISTANCE` shows nothing ahead (`max_distance + 1` in the front bins).
-3. **Cover the lens**: `JN10 brake: can't see (blank view)`, and an obstacle 1.5 m
-   (150 cm) ahead, across the front.
+3. **Cover the lens**: `JN10 brake: can't see (blank view)`, and an obstacle 1.0 m
+   (100 cm) ahead, across the front.
 4. **With human detection on**: someone stands 3 m in front of the camera.
    `JN10 brake: person ahead`, and an obstacle at roughly 3 m in their direction. Ask
    them to step closer and to one side: the distance and direction should follow.
 5. **Ctrl-C the CV node**: within half a second, `JN10 brake: camera data stale`, and
-   the 1.5 m obstacle across the front. Restart it: back to `path clear`.
+   the 1.0 m obstacle across the front. Restart it: back to `path clear`.
 
 If step 5 shows nothing ahead instead, **don't fly**: a dead camera would read as a
 clear path.

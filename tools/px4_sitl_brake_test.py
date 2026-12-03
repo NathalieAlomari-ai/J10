@@ -7,7 +7,7 @@ for the camera (writes obstacle scans into the bridge's shared memory) and for t
 Prevention does with the bridge's OBSTACLE_DISTANCE messages:
 
   1. path clear            → stick forward moves the drone forward
-  2. obstacle at 1.5 m     → stick forward does NOT move it (CP_DIST=1.6, see fc_setup.md)
+  2. obstacle at 1.0 m     → stick forward does NOT move it (CP_DIST=1.1, see fc_setup.md)
   3. obstacle ahead      → stick backward still works (CP_GO_NO_DATA=1)
   4. camera data stale   → the bridge reports "can't see" → forward blocked again
 
@@ -152,7 +152,7 @@ def main() -> int:
         return 1
 
     print("setting Collision Prevention parameters")
-    pilot.set_param("CP_DIST", float(os.environ.get("SITL_CP_DIST", "1.6")), is_int=False)
+    pilot.set_param("CP_DIST", float(os.environ.get("SITL_CP_DIST", "1.1")), is_int=False)
     pilot.set_param("CP_GO_NO_DATA", 1)
     pilot.set_param("CP_GUIDE_ANG", 0, is_int=False)
 
@@ -191,7 +191,7 @@ def main() -> int:
         moved = push(pilot, 600, 4)
         results.append(("path clear: forward moves", moved > 1.0, moved))
 
-        for dist in [float(d) for d in os.environ.get("SITL_OBSTACLE_M", "1.5").split(",")]:
+        for dist in [float(d) for d in os.environ.get("SITL_OBSTACLE_M", "1.0").split(",")]:
             feeding["distance"] = dist
             time.sleep(5)  # let the previous push's coast die out
             moved = push(pilot, 600, 4)

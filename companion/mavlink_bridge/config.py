@@ -62,7 +62,7 @@ class BridgeConfig:
     # --- Braking under RC: forward the CV node's obstacle scan ----------------------------
     # Sends what the camera sees ahead to PX4 as OBSTACLE_DISTANCE, so its Collision
     # Prevention brakes the pilot's stick input in Position mode. The FC side has to be
-    # set up for it: docs/fc_setup.md (CP_DIST=1.6, CP_GO_NO_DATA=1, ...).
+    # set up for it: docs/fc_setup.md (CP_DIST=1.1, CP_GO_NO_DATA=1, ...).
     rc_brake_enabled: bool = True
     obstacle_shm_name: str = "j10_cv_obstacles"
     # A scan older than this is not trusted, and the bridge reports "can't see" instead.
@@ -71,7 +71,7 @@ class BridgeConfig:
     # "Can't see" (no fresh scan) is reported as an obstacle at this distance across this
     # arc ahead -- the same as cv_node's brake_distance_m / camera_hfov_deg defaults. Used
     # only until the first scan arrives; after that, the last scan's own arc is reused.
-    obstacle_failsafe_distance_m: float = 1.5
+    obstacle_failsafe_distance_m: float = 1.0
     obstacle_failsafe_hfov_deg: float = 53.0
     obstacle_failsafe_bin_deg: float = 4.0
 

@@ -91,6 +91,10 @@ class CVNodeConfig:
     detect_labels_path: str = "models/labelmap.txt"
     # Comma-separated class names to report; everything else the model sees is dropped.
     detect_labels: str = "person"
+    # Measured on JN-10's camera indoors (2026-12-03): a person walking in scored
+    # 0.51-0.70; with nobody in the room, clothes on a hanger scored up to 0.49. No cut-off
+    # separates those cleanly (this model's limit), so 0.5 keeps false people rare and the
+    # 3 s hold (detect_person_hold_s) covers the person it misses now and then.
     detect_score_threshold: float = 0.5
     # A ceiling, not a target: inference runs on its own thread and never faster than
     # this, so the Pi Zero 2W isn't pinned at 100% CPU just because frames are available.
@@ -137,10 +141,14 @@ class CVNodeConfig:
     # standing person fills 0.3 of the frame at roughly 7.5 m, a seated one at roughly 5.5 m.
     detect_person_min_height_frac: float = 0.3
     # Stay stopped this long after the last sighting: the detector misses the odd frame.
-    detect_person_hold_s: float = 2.0
+    # 3 s at the 1 Hz detection rate: a single missed inference never releases the brake.
+    detect_person_hold_s: float = 3.0
     # Older than this, the latest result can't vouch for the path and the drone stops.
-    # Several inference periods of slack at the 2 Hz ceiling.
-    detect_max_result_age_s: float = 1.5
+    # Two inference periods at the 1 Hz ceiling: one for the normal gap between results,
+    # one for a slow inference or a dropped frame. A re-issued result (picture unchanged)
+    # counts as fresh, so this only bites when the picture changes and the detector
+    # falls behind.
+    detect_max_result_age_s: float = 2.0
 
     # --- braking while the pilot flies by RC (see proximity.py) ---------------------------
     # Writes what the camera sees ahead as distances to a second shared-memory segment;
@@ -159,9 +167,11 @@ class CVNodeConfig:
     # Nothing is reported beyond this: a person estimated farther away is "clear".
     proximity_max_m: float = 10.0
     # Where "can't see" / "blocked" / "person check unavailable" are reported. Must equal
-    # 0.1 m under the FC's CP_DIST (1.6): an obstacle just inside CP_DIST holds the
-    # drone where it is (docs/fc_setup.md).
-    brake_distance_m: float = 1.5
+    # 0.1 m under the FC's CP_DIST (1.1): an obstacle just inside CP_DIST holds the
+    # drone where it is (docs/fc_setup.md). Was 1.5 / CP_DIST 1.6; the drone now only
+    # has to stop 1 m from people. The person distance estimate is about +-0.3-0.4 m,
+    # so it can stop as close as ~0.6-0.7 m from someone.
+    brake_distance_m: float = 1.0
     # Person size for estimating distance from a box (see proximity.py). Someone shorter
     # than this (seated, a child) reads as farther than they are, so the drone brakes
     # later for them: lower person_height_m if that matters more than early braking.

@@ -54,7 +54,7 @@ def test_no_scan_at_all_is_reported_as_an_obstacle_ahead():
     report = make_bridge(None)._compute_obstacles()
     assert report.failsafe is True and report.braking is True
     covered = [d for d in report.distances_cm if d != NO_DATA_CM]
-    assert covered and set(covered) == {150}
+    assert covered and set(covered) == {100}
     assert report.angle_offset_deg == pytest.approx(-report.increment_deg * (len(covered) - 1) / 2)
     assert report.status == "no camera data"
 
@@ -65,7 +65,7 @@ def test_stale_scan_is_reported_as_an_obstacle_across_the_cameras_last_known_arc
     bridge.obstacle_reader.scan = scan(age_s=1.0)
     report = bridge._compute_obstacles()
     assert report.failsafe is True
-    assert report.distances_cm[:13] == (150,) * 13
+    assert report.distances_cm[:13] == (100,) * 13
     assert set(report.distances_cm[13:]) == {NO_DATA_CM}
     assert report.angle_offset_deg == pytest.approx(-24.46)
     assert report.status == "camera data stale"

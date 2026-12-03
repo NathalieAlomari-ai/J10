@@ -24,7 +24,7 @@ def make_bridge(params: dict, serial_port: str = "/dev/serial0") -> MavlinkBridg
     return bridge
 
 
-GOOD = {"CP_DIST": 1.6, "CP_GO_NO_DATA": 1.0, "CBRK_USB_CHK": float(CBRK_USB_CHK_KEY)}
+GOOD = {"CP_DIST": 1.1, "CP_GO_NO_DATA": 1.0, "CBRK_USB_CHK": float(CBRK_USB_CHK_KEY)}
 
 
 def test_good_setup_has_no_problems():
@@ -38,7 +38,8 @@ def test_collision_prevention_off_is_flagged():
 
 def test_cp_dist_must_sit_just_above_the_cant_see_distance():
     # PX4 SITL: obstacle exactly at CP_DIST creeps, well inside it pushes back.
-    for bad in (1.5, 1.2, 2.5):
+    # "Can't see" is reported at 1.0 m: CP_DIST at it, well above it or below it is wrong.
+    for bad in (1.0, 1.5, 0.8):
         problems = make_bridge({**GOOD, "CP_DIST": bad})._check_px4_params()
         assert any("CP_DIST" in p for p in problems), bad
 

@@ -70,17 +70,19 @@ Lets the Pi's camera brake the drone while the pilot flies. PX4 calls it
 
 | Parameter | Set to | Why |
 |---|---|---|
-| `CP_DIST` | `1.6` | Stop 1.6 m short. **Must be `brake_distance_m` + 0.1** (cv_node reports "can't see" at 1.5 m). `-1` = off |
+| `CP_DIST` | `1.1` | Stop 1.1 m short. **Must be `brake_distance_m` + 0.1** (cv_node reports "can't see" at 1.0 m). `-1` = off |
 | `CP_GO_NO_DATA` | `1` | The camera only sees ahead. With `0`, PX4 also refuses to fly sideways and backward (no data there) |
 | `CP_GUIDE_ANG` | `0` | Stop at the obstacle, don't slide along it |
 | `CP_DELAY` | `0.4` (default) | Camera + bridge delay. Raise it if the drone stops late |
 
-Why 1.6 and not 1.5: PX4 lets the drone creep (~0.15 m/s at full stick) toward an
+Why 1.1 and not 1.0: PX4 lets the drone creep (~0.15 m/s at full stick) toward an
 obstacle reported *exactly* at `CP_DIST`, and pushes it back from one well inside it.
-"Can't see" is reported at a fixed 1.5 m that moves with the drone, so only `CP_DIST`
-just above 1.5 makes a covered lens hold the drone still. Measured in PX4 SITL with
+"Can't see" is reported at a fixed 1.0 m that moves with the drone, so only `CP_DIST`
+just above 1.0 makes a covered lens hold the drone still. Measured in PX4 SITL with
 `tools/px4_sitl_brake_test.py`: obstacle at `CP_DIST` crept +0.5–0.7 m in 4 s, 0.05–0.1 m
-inside it held, 0.3 m inside pushed the drone back ~0.9 m.
+inside it held, 0.3 m inside pushed the drone back ~0.9 m. Re-run at the 1 m setting
+(CP_DIST 1.1, obstacle at 1.0 m, 2026-12-02): all 5 checks pass; full forward stick
+with the obstacle ahead eased the drone back 0.5 m instead of moving it forward.
 
 The bridge checks `CP_DIST`, `CP_GO_NO_DATA` and (on USB) `CBRK_USB_CHK` when it starts
 and warns about anything wrong (`PX4 setup: …` in its window). It never changes them.

@@ -121,8 +121,8 @@ the drone (zero velocity on the very next command, no smoothing) when:
 | Condition | Log line | Setting |
 |---|---|---|
 | A person is in the path: the center zone, plus the side zone the drone is turning into | `stopping: person ahead` | — |
-| …and stays stopped this long after the last sighting (the detector misses the odd frame) | — | `J10_CV_DETECT_PERSON_HOLD_S` (default `2.0`) |
-| No result newer than this (detector lagging or stuck) | `stopping: person check stale` | `J10_CV_DETECT_MAX_RESULT_AGE_S` (default `1.5`) |
+| …and stays stopped this long after the last sighting (the detector misses the odd frame) | — | `J10_CV_DETECT_PERSON_HOLD_S` (default `3.0`) |
+| No result newer than this (detector lagging or stuck) | `stopping: person check stale` | `J10_CV_DETECT_MAX_RESULT_AGE_S` (default `2.0`) |
 | The thermal gate paused detection | `stopping: person check paused (CPU hot)` | see below |
 
 People whose box is shorter than `J10_CV_DETECT_PERSON_MIN_HEIGHT_FRAC` (default `0.3`) of
@@ -195,7 +195,7 @@ including indoor flight without GPS: [`docs/fc_setup.md`](../../docs/fc_setup.md
 
 | Parameter | Value | Why |
 |---|---|---|
-| `CP_DIST` | `1.6` | Stop this far from an obstacle. **Must be `J10_CV_BRAKE_DISTANCE_M` + 0.1** (default 1.5 → 1.6): see `docs/fc_setup.md` for why. `-1` = off |
+| `CP_DIST` | `1.1` | Stop this far from an obstacle. **Must be `J10_CV_BRAKE_DISTANCE_M` + 0.1** (default 1.0 → 1.1): see `docs/fc_setup.md` for why. `-1` = off |
 | `CP_GO_NO_DATA` | `1` | The camera only covers ahead. With `0`, PX4 also refuses to move sideways/backward, where it has no data |
 | `CP_GUIDE_ANG` | `0` | Stop at the obstacle, instead of sliding along it |
 | `CP_DELAY` | `0.4` (default) | Sensor + bridge delay PX4 allows for. Raise it if the drone stops late |
@@ -221,7 +221,7 @@ side, the field of view is `2 x atan(x / 2)`. 1.0 m means 53 deg.
 
 | Setting | Default | |
 |---|---|---|
-| `J10_CV_BRAKE_DISTANCE_M` | 1.5 | Where "can't see"/"blocked" is reported. Keep 0.1 under `CP_DIST` |
+| `J10_CV_BRAKE_DISTANCE_M` | 1.0 | Where "can't see"/"blocked" is reported. Keep 0.1 under `CP_DIST` |
 | `J10_CV_PROXIMITY_MAX_M` | 10 | A person estimated farther than this is ignored |
 | `J10_CV_PERSON_HEIGHT_M` | 1.7 | Someone shorter (seated, a child) reads as farther: lower it to brake earlier for them |
 | `J10_BRIDGE_OBSTACLE_STALE_TIMEOUT_S` | 0.4 | Scan older than this: the bridge reports "can't see" |

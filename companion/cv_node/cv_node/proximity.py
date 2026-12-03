@@ -18,7 +18,7 @@ Where the distances come from (one camera, so every distance is an estimate):
   instead (shoulders ~0.45 m), whichever is nearer.
 - **"Can't see" or "blocked"**: obstacle avoidance's whole-frame stops (no edges at all,
   or edges everywhere) have no distance. They're reported at ``brake_distance_m``, which
-  must sit 0.1 m inside PX4's ``CP_DIST`` (1.5 vs 1.6): an obstacle just inside it means "no closer",
+  must sit 0.1 m inside PX4's ``CP_DIST`` (1.0 vs 1.1): an obstacle just inside it means "no closer",
   so the drone holds instead of advancing.
 - **Person check unavailable** (detector lagging, or paused because the CPU is hot): the
   path can't be vouched for, so the same: reported at ``brake_distance_m``.

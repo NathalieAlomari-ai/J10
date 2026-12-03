@@ -159,7 +159,7 @@ JN-10 runs **PX4**: the brake is PX4's **Collision Prevention**, and it works in
 
 | Parameter | Set to |
 |---|---|
-| `CP_DIST` | `1.6` |
+| `CP_DIST` | `1.1` |
 | `CP_GO_NO_DATA` | `1` |
 | `CP_GUIDE_ANG` | `0` |
 
@@ -239,7 +239,7 @@ Fly in **Position** mode, slowly, toward each target, in this order:
 | `failed to initialize CV node (camera backend 'picamera2')` | The camera isn't found. Check the ribbon cable, then step 3a |
 | Bridge stuck before `FC HEARTBEAT received` | The Pi can't hear the FC. Step 1 |
 | `Preflight Fail: USB connected` | PX4 won't arm with the Pi on USB. Use TELEM2 for flying ([`docs/fc_setup.md`](docs/fc_setup.md) section 2) |
-| `PX4 setup: CP_DIST…` in the bridge window | Collision Prevention is off or `CP_DIST` isn't 1.6. Step 5a |
+| `PX4 setup: CP_DIST…` in the bridge window | Collision Prevention is off or `CP_DIST` isn't 1.1. Step 5a |
 | The drone won't move at all in Position mode | No obstacle data: the bridge isn't running (PX4 switches to Hold after 5 s). Start `./run.sh bridge`, or fly in Altitude |
 | The drone won't go forward in Position mode | Read the messages: they say why (`JN10 brake: ...`). Fly backward, or switch to Altitude |
 

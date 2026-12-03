@@ -312,3 +312,28 @@ def test_close_closes_the_obstacle_segment_too():
     node.run(max_iterations=1)
     node.close()
     assert node.obstacle_writer.closed is True
+
+
+# -- live view (bench only) -------------------------------------------------------------------
+
+def test_live_view_is_off_by_default(tmp_path):
+    node, _ = make_node([_blank_frame()])
+    node.run(max_iterations=2)
+    assert node._view_path is None
+
+
+def test_live_view_writes_a_jpeg_of_what_the_node_sees(tmp_path):
+    import cv2
+
+    view = tmp_path / "view.jpg"
+    node, _, _ = make_detecting_node(_fresh_result(_person_ahead()), debug_view_path=str(view))
+    node.run(max_iterations=1)
+    img = cv2.imdecode(np.frombuffer(view.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+    assert img is not None and img.ndim == 3
+    assert not view.with_suffix(".tmp").exists()
+
+
+def test_a_broken_live_view_never_costs_the_command(tmp_path):
+    node, writer = make_node([_blank_frame()], debug_view_path=str(tmp_path / "missing_dir" / "view.jpg"))
+    node.run(max_iterations=3)
+    assert len(writer.calls) == 3 and len(node.obstacle_writer.scans) == 3

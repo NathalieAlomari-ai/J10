@@ -9,7 +9,9 @@ signal-driven ``stop()``.
 from __future__ import annotations
 
 import logging
+import os
 import time
+from pathlib import Path
 from typing import Optional
 
 import cv2
@@ -18,7 +20,7 @@ from j10_shm_protocol import REASON_TEXT, CVCommandWriter, ObstacleScanWriter
 from .camera import FrameSource, create_frame_source
 from .config import CVNodeConfig
 from .detection import create_detector
-from .detection_output import DetectionPublisher
+from .detection_output import DetectionPublisher, annotate
 from .detection_worker import DetectionWorker
 from .obstacle_avoidance import compute_zone_edge_densities, decide
 from .person_guard import PersonGuard, path_zones
@@ -62,6 +64,9 @@ class CVNode:
         self._last_brake_reason: Optional[int] = None
         self._vx_smoother = EmaSmoother(config.ema_alpha)
         self._yaw_smoother = EmaSmoother(config.ema_alpha)
+        self._view_path = Path(config.debug_view_path) if config.debug_view_path else None
+        self._view_due = 0.0
+        self._view_failed = False
         self._stop = False
         if self.detection_worker is not None:
             self.detection_worker.start()
@@ -117,9 +122,10 @@ class CVNode:
 
         now = time.monotonic()
         detection = self.detection_worker.latest() if self.person_guard is not None else None
+        scan = None
         if self.proximity is not None:
             try:
-                self._write_obstacles(decision, now, detection)
+                scan = self._write_obstacles(decision, now, detection)
             except Exception:
                 # Don't let it cost this tick's velocity command too. The scan going stale
                 # makes the bridge report "can't see" to the FC.
@@ -143,6 +149,16 @@ class CVNode:
             vy, vz = decision.vy, decision.vz
         self.writer.write(vx=vx, vy=vy, vz=vz, yaw_rate=yaw_rate, valid=True)
 
+        if self._view_path is not None and now >= self._view_due:
+            self._view_due = now + 1.0 / self.config.debug_view_rate_hz
+            try:
+                self._write_view(frame, detection, scan)
+            except Exception:
+                # A bench aid: it must never cost the command or the brake. Say so once.
+                if not self._view_failed:
+                    log.exception("live view failed; carrying on without it")
+                    self._view_failed = True
+
         if stop_reason != self._last_stop_reason:
             # Once per change, not per tick: a stop held for 2 s would otherwise be 16 lines.
             if stop_reason is not None:
@@ -157,7 +173,30 @@ class CVNode:
             stop_reason, vx, yaw_rate,
         )
 
-    def _write_obstacles(self, decision, now: float, detection) -> None:
+    def _write_view(self, frame, detection, scan) -> None:
+        """The live view: the frame, people boxes, and what the FC is being told."""
+        img = annotate(frame, detection.detections if detection is not None else ())
+        w = img.shape[1]
+        if scan is None:
+            text, color = "no obstacle scan", (0, 165, 255)
+        elif scan.reason:
+            text, color = f"BRAKE: {REASON_TEXT[scan.reason]} {scan.nearest_m:.1f} m", (0, 0, 255)
+        else:
+            text, color = "clear", (0, 200, 0)
+        cv2.rectangle(img, (0, 0), (w, 34), (0, 0, 0), -1)
+        cv2.putText(img, text, (4, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
+        if detection is not None:
+            how = "reused (picture unchanged)" if detection.reused else f"detector ran: {detection.inference_ms:.0f} ms"
+            cv2.putText(img, how, (4, 29), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (200, 200, 200), 1, cv2.LINE_AA)
+        ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
+        if not ok:
+            raise RuntimeError("JPEG encoding failed")
+        # Write-then-rename: the view server never reads half a picture.
+        tmp = self._view_path.with_suffix(".tmp")
+        tmp.write_bytes(jpg.tobytes())
+        os.replace(tmp, self._view_path)
+
+    def _write_obstacles(self, decision, now: float, detection):
         scan = self.proximity.build(decision, now, person_check=self.person_guard is not None,
                                     detection=detection)
         self.obstacle_writer.write(scan.angle_offset_deg, scan.increment_deg, scan.min_distance_cm,
@@ -168,6 +207,7 @@ class CVNode:
             elif self._last_brake_reason is not None:
                 log.info("RC brake: path clear")
             self._last_brake_reason = scan.reason
+        return scan
 
     def close(self) -> None:
         """Best-effort: mark the last command explicitly invalid before closing, so the

@@ -5,6 +5,7 @@ for tests that needs neither a camera nor a camera library installed.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, Optional, Protocol, Sequence
 
@@ -38,7 +39,9 @@ class PiCamera2Source:
     """
 
     def __init__(self, width: int, height: int, autofocus: bool = False,
-                 rotation_deg: Optional[int] = None):
+                 rotation_deg: Optional[int] = None, stream=None):
+        """``stream``: a ``VideoStreamSettings`` to also send live video to a viewer
+        (see video_stream.py), or ``None`` (the default) for vision only."""
         from libcamera import Transform  # noqa: PLC0415 — ships with picamera2
         from picamera2 import Picamera2  # noqa: PLC0415 — see class docstring
 
@@ -47,12 +50,16 @@ class PiCamera2Source:
             raise ValueError(f"camera rotation must be 0 or 180, not {rotation}")
         flip = 1 if rotation == 180 else 0
         self._picam2 = Picamera2()
-        video_config = self._picam2.create_video_configuration(
-            main={"size": (width, height), "format": "RGB888"},
-            transform=Transform(hflip=flip, vflip=flip),
-        )
-        self._picam2.configure(video_config)
-        self._picam2.start()
+        self._stream_server = None
+        if stream is None:
+            video_config = self._picam2.create_video_configuration(
+                main={"size": (width, height), "format": "RGB888"},
+                transform=Transform(hflip=flip, vflip=flip),
+            )
+            self._picam2.configure(video_config)
+            self._picam2.start()
+        else:
+            self._start_with_stream(width, height, Transform(hflip=flip, vflip=flip), stream)
         if autofocus:
             # Camera Module 3 only. Its lens otherwise sits at a fixed focus, and a label
             # 30 cm away comes out too soft to decode. Off for navigation, where refocusing
@@ -61,13 +68,51 @@ class PiCamera2Source:
 
             self._picam2.set_controls({"AfMode": controls.AfModeEnum.Continuous})
 
+    def _start_with_stream(self, width: int, height: int, transform, stream) -> None:
+        """One camera, two outputs of the same picture: the larger ``main`` goes to the
+        Pi's hardware H.264 encoder for the viewer, the small ``lores`` to vision. The
+        Pi Zero's ISP only gives ``lores`` as YUV420, so ``read`` converts it to BGR
+        (about a millisecond at 320x240). Same aspect ratio for both, so vision's field of
+        view (camera_hfov_deg) doesn't change when streaming is turned on."""
+        from picamera2.encoders import H264Encoder  # noqa: PLC0415 — see class docstring
+        from picamera2.outputs import FileOutput  # noqa: PLC0415
+
+        from .video_stream import EncoderSink, H264StreamServer  # noqa: PLC0415
+
+        if stream.width * height != stream.height * width:
+            raise ValueError(f"stream {stream.width}x{stream.height} must have the same aspect "
+                             f"ratio as the vision frame {width}x{height}")
+        video_config = self._picam2.create_video_configuration(
+            main={"size": (stream.width, stream.height), "format": "YUV420"},
+            lores={"size": (width, height), "format": "YUV420"},
+            transform=transform,
+            controls={"FrameRate": stream.fps},
+        )
+        self._picam2.configure(video_config)
+        self._stream_server = H264StreamServer(stream.port)
+        try:
+            encoder = H264Encoder(bitrate=stream.bitrate, repeat=True, iperiod=stream.fps,
+                                  profile=stream.profile or None)
+            self._picam2.start_recording(encoder, FileOutput(EncoderSink(self._stream_server)))
+        except Exception:
+            self._stream_server.close()  # don't leave the port held by a failed start
+            self._stream_server = None
+            raise
+
     def read(self) -> Optional["np.ndarray"]:
+        if self._stream_server is not None:
+            yuv = self._picam2.capture_array("lores")
+            return cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR_I420)
         # libcamera names formats by packed-word order, so "RGB888" arrives in memory
         # as B, G, R — already the BGR every FrameSource returns. No conversion needed.
         return self._picam2.capture_array()
 
     def close(self) -> None:
-        self._picam2.stop()
+        if self._stream_server is not None:
+            self._picam2.stop_recording()
+            self._stream_server.close()
+        else:
+            self._picam2.stop()
 
 
 class OpenCVCameraSource:
@@ -155,10 +200,25 @@ def frames_from(source: str, width: int, height: int, autofocus: bool = False) -
             capture.release()
 
 
+@dataclass(frozen=True)
+class VideoStreamSettings:
+    port: int
+    width: int
+    height: int
+    bitrate: int
+    fps: int
+    profile: str = "baseline"
+
+
 def create_frame_source(config: CVNodeConfig) -> FrameSource:
     if config.camera_backend == "picamera2":
+        stream = None
+        if config.video_stream_port:
+            stream = VideoStreamSettings(config.video_stream_port, config.video_stream_width,
+                                         config.video_stream_height, config.video_stream_bitrate,
+                                         config.video_stream_fps, config.video_stream_profile)
         return PiCamera2Source(config.frame_width, config.frame_height,
-                               rotation_deg=config.camera_rotation_deg)
+                               rotation_deg=config.camera_rotation_deg, stream=stream)
     if config.camera_backend == "opencv":
         return OpenCVCameraSource(config.opencv_device_index, config.frame_width, config.frame_height)
     if config.camera_backend == "synthetic":

@@ -178,6 +178,28 @@ class CVNodeConfig:
     person_height_m: float = 1.7
     person_width_m: float = 0.45
 
+    # --- live view (bench testing only) --------------------------------------------------
+    # The camera belongs to this node, so a person watching can't open it separately. Set a
+    # path (e.g. /dev/shm/j10_view.jpg) and the node writes a small JPEG there of what it
+    # sees: people boxes, the brake state and distance. tools/pi/view_server.py streams it
+    # to a browser. "" = off (the default): nothing is drawn or written.
+    debug_view_path: str = ""
+    # Kept low: on the drone's WiFi the view shares the air with the MAVLink link.
+    debug_view_rate_hz: float = 2.0
+    # Live video from the same camera (Pi camera only): a port, e.g. 8554, turns it on;
+    # 0 = off (the default). Watch with
+    #   ffplay -fflags nobuffer -flags low_delay -framedrop -f h264 tcp://<Pi>:8554
+    # Encoded by the Pi's hardware H.264 encoder, so it costs little CPU, but it does use
+    # the WiFi the bridge uses: keep the bitrate low on the drone's PW-Link. Same aspect
+    # ratio as frame_width x frame_height (4:3). Bench only: stop it before flying.
+    video_stream_port: int = 0
+    video_stream_width: int = 640
+    video_stream_height: int = 480
+    video_stream_bitrate: int = 600_000
+    video_stream_fps: int = 15
+    # "baseline": what browsers' WebRTC players (SHM's live view) decode everywhere.
+    video_stream_profile: str = "baseline"
+
     log_level: str = "INFO"
 
     @classmethod

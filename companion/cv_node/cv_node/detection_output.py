@@ -26,16 +26,23 @@ from .detection_worker import DetectionResult
 log = logging.getLogger("j10.cv_node.detection")
 
 
-def annotate(frame: "np.ndarray", detections: Sequence[Detection]) -> "np.ndarray":
-    """Returns a BGR copy of ``frame`` with each detection's box and label drawn on it."""
+_GREEN = (0, 255, 0)
+_ORANGE = (0, 165, 255)
+
+
+def annotate(frame: "np.ndarray", detections: Sequence[Detection],
+             unconfirmed: Sequence[Detection] = ()) -> "np.ndarray":
+    """Returns a BGR copy of ``frame`` with each detection's box and label drawn on it:
+    green for detections, orange (marked "?") for people not yet confirmed."""
     out = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR) if frame.ndim == 2 else frame.copy()
     h, w = out.shape[:2]
-    for d in detections:
+    for d, color, mark in ([(d, _GREEN, "") for d in detections]
+                           + [(d, _ORANGE, "?") for d in unconfirmed]):
         p1 = (int(d.x_min * w), int(d.y_min * h))
         p2 = (int(d.x_max * w), int(d.y_max * h))
-        cv2.rectangle(out, p1, p2, (0, 255, 0), 2)
-        cv2.putText(out, f"{d.label} {d.score:.2f}", (p1[0], max(p1[1] - 5, 12)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 0), 1, cv2.LINE_AA)
+        cv2.rectangle(out, p1, p2, color, 2)
+        cv2.putText(out, f"{d.label}{mark} {d.score:.2f}", (p1[0], max(p1[1] - 5, 12)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
     return out
 
 
@@ -64,20 +71,22 @@ class DetectionPublisher:
         if self._status_path is not None:
             self._write_status(result)
         # Not for a re-issued result: same picture, same answer as the last snapshot.
-        if self._snapshot_dir is not None and result.detections and not result.reused:
+        if (self._snapshot_dir is not None and (result.detections or result.unconfirmed)
+                and not result.reused):
             self._maybe_snapshot(result, frame)
 
     def _log_changes(self, result: DetectionResult) -> None:
         # One line when what's in view changes, not one per result: a person standing in
         # frame would otherwise be a line a second, or four with re-issued results.
         summary = Counter(d.label for d in result.detections)
+        summary.update(f"{d.label} (unconfirmed)" for d in result.unconfirmed)
         if summary == self._last_summary:
             return
         self._last_summary = summary
         if not summary:
             log.info("nothing detected")
             return
-        best = max(d.score for d in result.detections)
+        best = max(d.score for d in result.detections + result.unconfirmed)
         counts = ", ".join(f"{n} {label}" for label, n in sorted(summary.items()))
         log.info("detected: %s (best score %.2f, %.0f ms)", counts, best, result.inference_ms)
 
@@ -96,9 +105,15 @@ class DetectionPublisher:
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(result.wall_time))
         millis = int(result.wall_time * 1000) % 1000
         path = self._snapshot_dir / f"detect-{stamp}-{millis:03d}.jpg"
-        cv2.imwrite(str(path), annotate(frame, result.detections))
+        cv2.imwrite(str(path), annotate(frame, result.detections, result.unconfirmed))
+        # Evidence for tuning: the frame exactly as the detector got it (lossless, so any
+        # model can be re-run on it later) and what it said, scores included.
+        cv2.imwrite(str(path.with_suffix(".png")), frame)
+        path.with_suffix(".json").write_text(json.dumps(result.as_dict()), encoding="utf-8")
 
-        # Bounded on purpose: this is an SD card on a drone, not an archive.
+        # Bounded on purpose: this is an SD card on a drone, not an archive. A snapshot is
+        # its .jpg plus the .png and .json beside it.
         existing = sorted(self._snapshot_dir.glob("detect-*.jpg"))
         for old in existing[: max(len(existing) - self._snapshot_max_files, 0)]:
-            old.unlink(missing_ok=True)
+            for part in (old, old.with_suffix(".png"), old.with_suffix(".json")):
+                part.unlink(missing_ok=True)

@@ -140,6 +140,16 @@ class CVNodeConfig:
     # and ignored. With the standard Camera Module 3 (~41 deg vertical view) a 1.7 m
     # standing person fills 0.3 of the frame at roughly 7.5 m, a seated one at roughly 5.5 m.
     detect_person_min_height_frac: float = 0.3
+    # Confirm a person before braking for them: a person box only counts once the next
+    # inference, on a newer frame, sees a person in about the same place (boxes overlap by
+    # at least detect_confirm_min_overlap, within detect_confirm_window_s). A first sighting
+    # makes the detector look again straight away instead of waiting for the 1 Hz ceiling,
+    # so a real person costs one extra inference (a few hundred ms), and a one-frame false
+    # "person" (a coat, a shadow) never brakes. Off = brake on the first sighting (as before).
+    detect_person_confirm: bool = True
+    detect_confirm_window_s: float = 2.0
+    # Loose on purpose: someone walking moves between two frames.
+    detect_confirm_min_overlap: float = 0.1
     # Stay stopped this long after the last sighting: the detector misses the odd frame.
     # 3 s at the 1 Hz detection rate: a single missed inference never releases the brake.
     detect_person_hold_s: float = 3.0

@@ -175,7 +175,8 @@ class CVNode:
 
     def _write_view(self, frame, detection, scan) -> None:
         """The live view: the frame, people boxes, and what the FC is being told."""
-        img = annotate(frame, detection.detections if detection is not None else ())
+        img = annotate(frame, detection.detections if detection is not None else (),
+                       detection.unconfirmed if detection is not None else ())
         w = img.shape[1]
         if scan is None:
             text, color = "no obstacle scan", (0, 165, 255)

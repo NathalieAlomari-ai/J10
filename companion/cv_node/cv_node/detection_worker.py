@@ -33,6 +33,19 @@ Why that's safe:
 - When the picture changes and the detector hasn't caught up yet, nothing is re-issued:
   the last result just ages, and ``detect_max_result_age_s`` stops the drone if it gets
   too old, exactly as without skipping.
+
+Confirming a person
+-------------------
+With ``detect_person_confirm``, a person box goes in ``detections`` (what brakes the
+drone) only when the inference before it, on an older frame and within
+``detect_confirm_window_s``, saw a person in about the same place. Until then it's held
+back in ``unconfirmed``: logged and snapshotted, but it doesn't brake. A first sighting
+makes the worker run the next inference straight away, on the next frame, instead of
+waiting out the rate ceiling, so a real person costs one extra inference. Never two of
+those in a row: false "people" that flicker all over the frame can't pin the CPU.
+
+A re-issued result (picture unchanged) re-issues both lists as they were: it is the same
+picture, so it neither confirms nor clears anything.
 """
 
 from __future__ import annotations
@@ -48,7 +61,7 @@ import cv2
 import numpy as np
 
 from .config import CVNodeConfig
-from .detection import Detection, Detector
+from .detection import PERSON_LABEL, Detection, Detector, box_overlap
 
 log = logging.getLogger("j10.cv_node.detection")
 
@@ -100,11 +113,15 @@ class DetectionResult:
     # True: no inference ran; the picture hadn't changed since the last one, so its
     # detections are re-issued with a new time (see "Skipping unchanged frames").
     reused: bool = False
+    # People seen in this inference but not yet confirmed (see "Confirming a person").
+    # They never brake the drone; they're here for the log and the snapshots.
+    unconfirmed: tuple[Detection, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "time": round(self.wall_time, 3),
             "detections": [d.as_dict() for d in self.detections],
+            "unconfirmed": [d.as_dict() for d in self.unconfirmed],
             "inference_ms": round(self.inference_ms, 1),
             "cpu_temp_c": self.cpu_temp_c,
             "thermal_paused": self.thermal_paused,
@@ -133,6 +150,9 @@ class DetectionWorker:
         # the frame it ran on. None: nothing that may be re-issued.
         self._inferred: Optional[DetectionResult] = None
         self._inferred_small: Optional["np.ndarray"] = None
+        # Every person box (confirmed or not) from the last real inference, and when.
+        self._last_people: tuple[Detection, ...] = ()
+        self._last_people_at = float("-inf")
 
         self._lock = threading.Lock()
         self._pending: Optional["np.ndarray"] = None
@@ -173,6 +193,7 @@ class DetectionWorker:
         if self._thermal_paused:
             # Forget the last answer: after a pause, only a new inference may vouch.
             self._inferred = self._inferred_small = None
+            self._last_people, self._last_people_at = (), float("-inf")
             result = DetectionResult(time.time(), (), 0.0, temp, thermal_paused=True,
                                      monotonic_time=time.monotonic())
         else:
@@ -186,8 +207,10 @@ class DetectionWorker:
                 started = time.perf_counter()
                 detections = self._detector.detect(frame)
                 inference_ms = (time.perf_counter() - started) * 1000.0
-                result = DetectionResult(time.time(), tuple(detections), inference_ms, temp, thermal_paused=False,
-                                         monotonic_time=time.monotonic())
+                now = time.monotonic()
+                confirmed, unconfirmed = self._confirm(detections, now)
+                result = DetectionResult(time.time(), confirmed, inference_ms, temp, thermal_paused=False,
+                                         monotonic_time=now, unconfirmed=unconfirmed)
                 self._inferred, self._inferred_small = result, small
 
         with self._lock:
@@ -198,6 +221,25 @@ class DetectionWorker:
             except Exception:
                 log.exception("detection sink failed; result still available via latest()")
         return result
+
+    def _confirm(self, detections: list[Detection], now: float
+                 ) -> tuple[tuple[Detection, ...], tuple[Detection, ...]]:
+        """Splits one inference's detections into (confirmed, unconfirmed); only people
+        need confirming. Remembers this inference's people for the next one."""
+        if not self.config.detect_person_confirm:
+            return tuple(detections), ()
+        previous = self._last_people if now - self._last_people_at <= self.config.detect_confirm_window_s else ()
+        self._last_people = tuple(d for d in detections if d.label == PERSON_LABEL)
+        self._last_people_at = now
+        min_overlap = self.config.detect_confirm_min_overlap
+        confirmed: list[Detection] = []
+        unconfirmed: list[Detection] = []
+        for d in detections:
+            if d.label != PERSON_LABEL or any(box_overlap(d, p) >= min_overlap for p in previous):
+                confirmed.append(d)
+            else:
+                unconfirmed.append(d)
+        return tuple(confirmed), tuple(unconfirmed)
 
     def _unchanged(self, small: "np.ndarray", now: float) -> bool:
         """Whether the last inference's answer still describes this picture."""
@@ -223,6 +265,7 @@ class DetectionWorker:
 
     def _loop(self) -> None:
         min_period = 1.0 / self.config.detect_max_rate_hz
+        confirm_next = False
         while not self._stop.is_set():
             if not self._wake.wait(timeout=0.5):
                 continue
@@ -234,15 +277,25 @@ class DetectionWorker:
 
             started = time.monotonic()
             reused = False
+            confirm_now = confirm_next
+            confirm_next = False
             try:
-                reused = self.process(frame, allow_skip=True).reused
+                # A confirming look always runs the detector: it needs a new inference.
+                result = self.process(frame, allow_skip=not confirm_now)
+                reused = result.reused
+                # A first sighting: look again on the next frame (see "Confirming a
+                # person"), but never twice in a row.
+                confirm_next = bool(result.unconfirmed) and not reused and not confirm_now
             except Exception:
                 log.exception("detection failed on this frame; continuing")
             # After an inference, wait out the rate ceiling. After a re-issued answer,
             # look again soon: no inference ran, and the last real one was at least a
             # full period ago (a re-issue only ever follows that wait), so the next one
             # may run as soon as the picture changes.
-            period = min(_REUSE_PERIOD_S, min_period) if reused else min_period
+            if confirm_next:
+                period = 0.0
+            else:
+                period = min(_REUSE_PERIOD_S, min_period) if reused else min_period
             remaining = period - (time.monotonic() - started)
             if remaining > 0:
                 self._stop.wait(remaining)

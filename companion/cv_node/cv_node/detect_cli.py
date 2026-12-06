@@ -49,11 +49,13 @@ def main() -> int:
             print(f"frame {i}: skipped, CPU at {result.cpu_temp_c:.1f} C")
         else:
             timings.append(result.inference_ms)
-            frames_with_hits += bool(result.detections)
-            found = ", ".join(f"{d.label} {d.score:.2f}" for d in result.detections) or "-"
+            frames_with_hits += bool(result.detections or result.unconfirmed)
+            # "?" = a person not confirmed yet (J10_CV_DETECT_PERSON_CONFIRM=0 to see raw output).
+            found = ", ".join([f"{d.label} {d.score:.2f}" for d in result.detections]
+                              + [f"{d.label}? {d.score:.2f}" for d in result.unconfirmed]) or "-"
             print(f"frame {i}: {result.inference_ms:6.0f} ms  {found}")
             if args.save_dir:
-                cv2.imwrite(str(args.save_dir / f"frame-{i:05d}.jpg"), annotate(frame, result.detections))
+                cv2.imwrite(str(args.save_dir / f"frame-{i:05d}.jpg"), annotate(frame, result.detections, result.unconfirmed))
         if len(timings) >= args.max_frames:
             break
 

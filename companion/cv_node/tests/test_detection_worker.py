@@ -12,6 +12,9 @@ from cv_node.detection_output import DetectionPublisher, annotate
 from cv_node.detection_worker import DetectionWorker
 
 PERSON = Detection("person", 0.9, 0.25, 0.25, 0.75, 0.75)
+# For tests of everything else: a person counts on the first sighting (see the
+# "confirming a person" tests at the end for what confirmation changes).
+NO_CONFIRM = CVNodeConfig(detect_person_confirm=False)
 
 
 class FakeDetector:
@@ -54,7 +57,7 @@ def wait_for(predicate, timeout=2.0):
 
 def test_process_returns_and_publishes_the_detections():
     sink = RecordingSink()
-    worker = DetectionWorker(FakeDetector(), CVNodeConfig(), sink=sink, read_temp_c=lambda: 50.0)
+    worker = DetectionWorker(FakeDetector(), NO_CONFIRM, sink=sink, read_temp_c=lambda: 50.0)
     result = worker.process(frame())
     assert result.detections == (PERSON,)
     assert result.thermal_paused is False
@@ -132,7 +135,7 @@ def test_rate_ceiling_drops_intermediate_frames_and_keeps_the_newest():
 
 
 def make_result(worker_detections=(PERSON,)):
-    worker = DetectionWorker(FakeDetector(worker_detections), CVNodeConfig(), read_temp_c=lambda: 55.5)
+    worker = DetectionWorker(FakeDetector(worker_detections), NO_CONFIRM, read_temp_c=lambda: 55.5)
     return worker.process(frame())
 
 
@@ -213,7 +216,7 @@ def scene(cells=0, value=200):
 
 def skipping(detector=None, temps=None, **overrides):
     temps = iter(temps) if temps is not None else None
-    config = CVNodeConfig(**{"detect_recheck_s": 1000.0, **overrides})
+    config = CVNodeConfig(**{"detect_recheck_s": 1000.0, "detect_person_confirm": False, **overrides})
     worker = DetectionWorker(detector or FakeDetector(), config,
                              read_temp_c=(lambda: next(temps)) if temps else (lambda: None))
     return worker
@@ -333,7 +336,8 @@ def test_a_reissued_person_keeps_the_person_stop_on():
 
 def test_thread_skips_a_still_picture_and_wakes_on_a_change():
     detector = FakeDetector()
-    worker = DetectionWorker(detector, CVNodeConfig(detect_max_rate_hz=20.0, detect_recheck_s=1000.0),
+    worker = DetectionWorker(detector, CVNodeConfig(detect_max_rate_hz=20.0, detect_recheck_s=1000.0,
+                                                    detect_person_confirm=False),
                              read_temp_c=lambda: None)
     worker.start()
     deadline = time.monotonic() + 0.5
@@ -357,3 +361,154 @@ def test_reissued_results_are_published_but_never_snapshotted(tmp_path):
     worker.process(scene(), allow_skip=True)
     assert len(list(snaps.glob("*.jpg"))) == 1
     assert json.loads(status.read_text(encoding="utf-8"))["reused"] is True
+
+
+# --- confirming a person ------------------------------------------------------------------
+
+ELSEWHERE = Detection("person", 0.9, 0.80, 0.10, 0.98, 0.40)  # no overlap with PERSON
+NEARBY = Detection("person", 0.8, 0.30, 0.28, 0.80, 0.78)  # PERSON, a step to the side
+CHAIR = Detection("chair", 0.9, 0.25, 0.25, 0.75, 0.75)
+
+
+class SequenceDetector(FakeDetector):
+    """Answers with each list in turn, then keeps repeating the last one."""
+
+    def __init__(self, *answers):
+        super().__init__()
+        self.answers = [list(a) for a in answers]
+
+    def detect(self, frame):
+        self.frames.append(frame)
+        return self.answers[min(len(self.frames), len(self.answers)) - 1]
+
+
+def confirming(detector, **overrides):
+    return DetectionWorker(detector, CVNodeConfig(**{"detect_recheck_s": 1000.0, **overrides}),
+                           read_temp_c=lambda: None)
+
+
+def test_a_first_sighting_is_held_back_and_the_next_one_confirms_it():
+    worker = confirming(SequenceDetector([PERSON], [NEARBY]))
+    first = worker.process(frame(1))
+    assert first.detections == () and first.unconfirmed == (PERSON,)
+    second = worker.process(frame(2))
+    assert second.detections == (NEARBY,) and second.unconfirmed == ()
+
+
+def test_a_person_somewhere_else_next_time_is_not_a_confirmation():
+    worker = confirming(SequenceDetector([PERSON], [ELSEWHERE], []))
+    worker.process(frame(1))
+    assert worker.process(frame(2)).unconfirmed == (ELSEWHERE,)
+    assert worker.process(frame(3)).detections == ()
+
+
+def test_a_sighting_too_long_ago_confirms_nothing():
+    worker = confirming(SequenceDetector([PERSON], [PERSON]), detect_confirm_window_s=0.05)
+    worker.process(frame(1))
+    time.sleep(0.06)
+    assert worker.process(frame(2)).detections == ()
+
+
+def test_a_missed_frame_in_between_breaks_the_chain():
+    # Confirmation is against the inference just before, not any earlier one.
+    worker = confirming(SequenceDetector([PERSON], [], [PERSON]))
+    worker.process(frame(1))
+    worker.process(frame(2))
+    assert worker.process(frame(3)).detections == ()
+
+
+def test_only_people_need_confirming():
+    worker = confirming(SequenceDetector([CHAIR, PERSON]))
+    result = worker.process(frame(1))
+    assert result.detections == (CHAIR,) and result.unconfirmed == (PERSON,)
+
+
+def test_confirmation_can_be_turned_off():
+    worker = confirming(SequenceDetector([PERSON]), detect_person_confirm=False)
+    result = worker.process(frame(1))
+    assert result.detections == (PERSON,) and result.unconfirmed == ()
+
+
+def test_a_thermal_pause_forgets_the_last_sighting():
+    temps = iter([50.0, 76.0, 60.0])
+    worker = DetectionWorker(SequenceDetector([PERSON]),
+                             CVNodeConfig(detect_temp_pause_c=75.0, detect_temp_resume_c=68.0),
+                             read_temp_c=lambda: next(temps))
+    worker.process(frame(1))
+    assert worker.process(frame(2)).thermal_paused is True
+    assert worker.process(frame(3)).detections == ()  # nothing from before the pause
+
+
+def test_an_unconfirmed_person_does_not_brake():
+    from cv_node.obstacle_avoidance import NavDecision, ZoneDensities
+    from cv_node.person_guard import PersonGuard
+    from cv_node.proximity import ProximityBuilder
+    from j10_shm_protocol import REASON_CLEAR
+
+    config = CVNodeConfig()
+    result = confirming(SequenceDetector([Detection("person", 0.9, 0.2, 0.0, 0.8, 1.0)])).process(frame(1))
+    assert result.unconfirmed and not result.detections
+    now = result.monotonic_time
+    assert PersonGuard(config).check(result, now, ["center"]) is None
+    clear = NavDecision(chosen_zone="center", vx=0.2, vy=0.0, vz=0.0, yaw_rate=0.0, blocked=False,
+                        densities=ZoneDensities(0.05, 0.05, 0.05))
+    scan = ProximityBuilder(config).build(clear, now, person_check=True, detection=result)
+    assert scan.reason == REASON_CLEAR
+
+
+def test_a_first_sighting_makes_the_thread_look_again_at_once():
+    # At 0.5 Hz the next inference would be 2 s away; confirming must not wait for it.
+    detector = SequenceDetector([PERSON], [NEARBY])
+    worker = DetectionWorker(detector, CVNodeConfig(detect_max_rate_hz=0.5), read_temp_c=lambda: None)
+    worker.start()
+    try:
+        worker.submit(scene())
+        assert wait_for(lambda: len(detector.frames) == 1)
+        worker.submit(scene())  # the same picture: a confirming look still runs the detector
+        assert wait_for(lambda: len(detector.frames) == 2, timeout=0.5)
+        assert wait_for(lambda: worker.latest().detections == (NEARBY,))
+    finally:
+        worker.stop()
+
+
+def test_confirming_looks_never_run_back_to_back():
+    # False people flickering all over the frame: one quick look, then the rate ceiling.
+    detector = SequenceDetector([PERSON], [ELSEWHERE], [PERSON], [ELSEWHERE])
+    worker = DetectionWorker(detector, CVNodeConfig(detect_max_rate_hz=0.5), read_temp_c=lambda: None)
+    worker.start()
+    try:
+        deadline = time.monotonic() + 0.6
+        value = 0
+        while time.monotonic() < deadline:
+            value = (value + 60) % 240
+            worker.submit(scene(cells=600, value=value))
+            time.sleep(0.03)
+        assert len(detector.frames) == 2
+    finally:
+        worker.stop()
+
+
+def test_snapshots_keep_the_raw_frame_and_the_scores(tmp_path):
+    config = CVNodeConfig(detect_status_path="", detect_snapshot_dir=str(tmp_path),
+                          detect_snapshot_min_interval_s=0.0)
+    publisher = DetectionPublisher(config)
+    raw = scene(cells=50)
+    result = confirming(SequenceDetector([PERSON])).process(raw)  # unconfirmed: still evidence
+    publisher.publish(result, raw)
+    (jpg,) = tmp_path.glob("*.jpg")
+    import cv2
+    assert np.array_equal(cv2.imread(str(jpg.with_suffix(".png"))), raw)  # lossless
+    data = json.loads(jpg.with_suffix(".json").read_text(encoding="utf-8"))
+    assert data["detections"] == [] and data["unconfirmed"][0]["score"] == 0.9
+
+
+def test_the_snapshot_cap_removes_whole_snapshots(tmp_path):
+    for i in range(4):
+        for ext in ("jpg", "png", "json"):
+            (tmp_path / f"detect-20000101-00000{i}-000.{ext}").write_bytes(b"old")
+    config = CVNodeConfig(detect_status_path="", detect_snapshot_dir=str(tmp_path),
+                          detect_snapshot_min_interval_s=0.0, detect_snapshot_max_files=2)
+    DetectionPublisher(config).publish(make_result(), frame())
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert len(names) == 6  # two snapshots of three files each
+    assert names[0] == "detect-20000101-000003-000.jpg"

@@ -31,6 +31,8 @@ log = logging.getLogger("j10.cv_node.detection")
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+PERSON_LABEL = "person"
+
 
 @dataclass(frozen=True)
 class Detection:
@@ -50,6 +52,18 @@ class Detection:
             "score": round(self.score, 3),
             "box": [round(v, 4) for v in (self.x_min, self.y_min, self.x_max, self.y_max)],
         }
+
+
+def box_overlap(a: Detection, b: Detection) -> float:
+    """Intersection over union of two boxes: 0 = apart, 1 = the same box."""
+    w = min(a.x_max, b.x_max) - max(a.x_min, b.x_min)
+    h = min(a.y_max, b.y_max) - max(a.y_min, b.y_min)
+    if w <= 0.0 or h <= 0.0:
+        return 0.0
+    inter = w * h
+    union = ((a.x_max - a.x_min) * (a.y_max - a.y_min)
+             + (b.x_max - b.x_min) * (b.y_max - b.y_min) - inter)
+    return inter / union if union > 0.0 else 0.0
 
 
 class Detector(Protocol):

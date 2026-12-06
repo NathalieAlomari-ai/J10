@@ -26,10 +26,8 @@ from __future__ import annotations
 from typing import Iterable, Optional
 
 from .config import CVNodeConfig
-from .detection import Detection
+from .detection import PERSON_LABEL, Detection
 from .detection_worker import DetectionResult
-
-PERSON_LABEL = "person"
 
 # Normalized x-ranges of the three zones. Must match compute_zone_edge_densities, which
 # splits the frame into equal thirds the same way.

@@ -5,6 +5,8 @@ for tests that needs neither a camera nor a camera library installed.
 
 from __future__ import annotations
 
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, Optional, Protocol, Sequence
@@ -120,20 +122,46 @@ class OpenCVCameraSource:
     drone — this exists so the obstacle-avoidance logic can be exercised against a real,
     moving scene on a laptop before it ever touches the Pi Camera Module 3."""
 
+    # How long read() waits for a newer frame before reporting a failed read.
+    _READ_TIMEOUT_S = 1.0
+
     def __init__(self, index: int, width: int, height: int):
         self._cap = cv2.VideoCapture(index)
         if not self._cap.isOpened():
             raise RuntimeError(f"could not open camera device index {index}")
         self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
         self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        # A webcam delivers ~30 fps and the vision loop takes 8: read in order, the
+        # driver's queue fills and every frame is ~0.5 s old. So a thread drains the
+        # camera continuously and read() hands back only the newest frame.
+        self._lock = threading.Lock()
+        self._fresh = threading.Event()
+        self._latest: Optional["np.ndarray"] = None
+        self._running = True
+        self._thread = threading.Thread(target=self._drain, name="j10-webcam", daemon=True)
+        self._thread.start()
+
+    def _drain(self) -> None:
+        while self._running:
+            ok, frame = self._cap.read()
+            if not ok:
+                time.sleep(0.05)  # unplugged or failing: read() times out, the watchdog acts
+                continue
+            with self._lock:
+                self._latest = frame
+            self._fresh.set()
 
     def read(self) -> Optional["np.ndarray"]:
-        ok, frame = self._cap.read()
-        if not ok:
+        """The newest frame not handed out before, or ``None`` if none came in time."""
+        if not self._fresh.wait(self._READ_TIMEOUT_S):
             return None
-        return frame
+        with self._lock:
+            self._fresh.clear()
+            return self._latest
 
     def close(self) -> None:
+        self._running = False
+        self._thread.join(timeout=2.0)
         self._cap.release()
 
 

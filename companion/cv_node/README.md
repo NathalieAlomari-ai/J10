@@ -98,10 +98,10 @@ drone when a person is in its path** (see "Person stop" below).
 ### Setup
 
 ```bash
-j10-fetch-model                 # one-time: EfficientDet-Lite0 into models/ (checksum-verified)
-# the original model instead: j10-fetch-model --model ssd_mobilenet_v1, then
-#   J10_CV_DETECT_MODEL_PATH=models/detect.tflite J10_CV_DETECT_LABELS_PATH=models/labelmap.txt
-#   J10_CV_DETECT_SCORE_THRESHOLD=0.5   (its cut-off; 0.65 is EfficientDet-Lite0's)
+j10-fetch-model                 # one-time: MobileDet into models/ (checksum-verified)
+# another model: j10-fetch-model --model efficientdet_lite0 (or ssd_mobilenet_v1), then
+#   J10_CV_DETECT_MODEL_PATH / J10_CV_DETECT_LABELS_PATH / J10_CV_DETECT_SCORE_THRESHOLD
+#   as listed in cv_node/config.py
 pip install ai-edge-litert      # the TFLite runtime; `tflite-runtime` on older Raspberry Pi OS
 ```
 

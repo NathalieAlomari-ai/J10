@@ -45,3 +45,12 @@ def test_the_default_model_is_where_the_node_looks():
     config = CVNodeConfig()
     assert config.detect_model_path == f"models/{m.model_file}"
     assert config.detect_labels_path == f"models/{m.labels_file}"
+
+
+def test_a_separate_labels_file_is_checked_too():
+    model, labels = b"MODEL", b"person\nbicycle\n"
+    src = ModelSource("https://example.invalid/m", hashlib.sha256(model).hexdigest(), "m.tflite",
+                      "m_labels.txt", False, "https://example.invalid/l", hashlib.sha256(labels).hexdigest())
+    assert unpack(src, model, labels) == {"m.tflite": model, "m_labels.txt": labels}
+    with pytest.raises(ValueError, match="checksum"):
+        unpack(src, model, labels + b"x")

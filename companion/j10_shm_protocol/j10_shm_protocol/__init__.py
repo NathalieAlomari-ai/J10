@@ -126,6 +126,15 @@ class CVCommandWriter:
         self._shm.unlink()
 
 
+# A reader holds on to the segment it attached to. When the CV node restarts it unlinks
+# that segment and creates a new one under the same name, and the old mapping then just
+# stops changing: without this, the bridge would read a frozen, ever older scan forever
+# and brake on "camera data stale" until it too was restarted. So when what a reader sees
+# has been stale (or unreadable) for this long, it detaches and attaches afresh on the
+# next read. If nothing was replaced, that re-reads the same segment: one cheap syscall.
+REATTACH_AFTER_S = 0.5
+
+
 class CVCommandReader:
     """Used by the bridge. Attaches lazily and tolerates the CV node not being up yet —
     that state is indistinguishable from "CV node crashed" and both must fail safe."""
@@ -134,6 +143,7 @@ class CVCommandReader:
         self._name = name
         self._max_retries = max_retries
         self._shm: Optional[shared_memory.SharedMemory] = None
+        self._bad_since: Optional[float] = None  # monotonic: when reads went stale/bad
 
     def _ensure_attached(self) -> bool:
         if self._shm is not None:
@@ -155,6 +165,11 @@ class CVCommandReader:
         like a stale command — this is the failure mode the bridge's failsafe covers."""
         if not self._ensure_attached():
             return None
+        cmd = self._read_once()
+        self._bad_since = _reattach_if_stuck(self, cmd, self._bad_since)
+        return cmd
+
+    def _read_once(self) -> Optional[CVCommand]:
         buf = self._shm.buf
         for _ in range(self._max_retries):
             seq1 = _SEQ_STRUCT.unpack_from(buf, _SEQ_OFFSET)[0]
@@ -289,6 +304,7 @@ class ObstacleScanReader:
         self._name = name
         self._max_retries = max_retries
         self._shm: Optional[shared_memory.SharedMemory] = None
+        self._bad_since: Optional[float] = None  # monotonic: when reads went stale/bad
 
     def read(self) -> Optional[ObstacleScan]:
         if self._shm is None:
@@ -300,6 +316,11 @@ class ObstacleScanReader:
                 self._shm.close()
                 self._shm = None
                 return None
+        scan = self._read_once()
+        self._bad_since = _reattach_if_stuck(self, scan, self._bad_since)
+        return scan
+
+    def _read_once(self) -> Optional[ObstacleScan]:
         buf = self._shm.buf
         for _ in range(self._max_retries):
             seq1 = _SEQ_STRUCT.unpack_from(buf, _SEQ_OFFSET)[0]
@@ -319,3 +340,18 @@ class ObstacleScanReader:
         if self._shm is not None:
             self._shm.close()
             self._shm = None
+
+
+def _reattach_if_stuck(reader, result, bad_since: Optional[float]) -> Optional[float]:
+    """For both readers: tracks how long ``result`` has been missing or stale and, past
+    ``REATTACH_AFTER_S``, detaches ``reader`` so its next read attaches afresh (see
+    REATTACH_AFTER_S). Returns the new ``bad_since``."""
+    if result is not None and result.age_s() <= REATTACH_AFTER_S:
+        return None
+    now = time.monotonic()
+    if bad_since is None:
+        return now
+    if now - bad_since >= REATTACH_AFTER_S:
+        reader.close()
+        return None
+    return bad_since

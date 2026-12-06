@@ -151,3 +151,74 @@ def test_obstacle_scan_keeps_the_frame_timestamp(shm_name):
         reader.close()
         writer.close()
         writer.unlink()
+
+
+# -- the CV node restarting under a running reader ------------------------------------------
+
+def _restart(writer_cls, shm_name, first):
+    """What a camera node restart does to the segment: the old process goes and its
+    segment with it, and the new process creates a fresh one under the same name."""
+    first.close()
+    first.unlink()
+    return writer_cls(name=shm_name)
+
+
+def test_obstacle_reader_follows_a_restarted_writer(shm_name):
+    first = ObstacleScanWriter(name=shm_name)
+    reader = ObstacleScanReader(name=shm_name)
+    first.write(-24.5, 4.08, 20, 1000, [150] * 13)
+    assert reader.read().distances_cm[0] == 150
+    second = _restart(ObstacleScanWriter, shm_name, first)
+    try:
+        deadline = time.monotonic() + 3.0
+        scan = None
+        while time.monotonic() < deadline:
+            second.write(-24.5, 4.08, 20, 1000, [90] * 13)  # the new node, 8 Hz-ish
+            scan = reader.read()
+            if scan is not None and scan.distances_cm[0] == 90:
+                break
+            time.sleep(0.05)
+        # Within about a second: half a second of stale data, then a fresh attach.
+        assert scan is not None and scan.distances_cm[0] == 90
+        assert scan.age_s() < 0.5
+    finally:
+        reader.close()
+        second.close()
+        second.unlink()
+
+
+def test_command_reader_follows_a_restarted_writer(shm_name):
+    first = CVCommandWriter(name=shm_name)
+    reader = CVCommandReader(name=shm_name)
+    first.write(0.1, 0.0, 0.0, 0.0)
+    assert reader.read().vx == pytest.approx(0.1)
+    second = _restart(CVCommandWriter, shm_name, first)
+    try:
+        deadline = time.monotonic() + 3.0
+        cmd = None
+        while time.monotonic() < deadline:
+            second.write(0.2, 0.0, 0.0, 0.0)
+            cmd = reader.read()
+            if cmd is not None and cmd.vx == pytest.approx(0.2):
+                break
+            time.sleep(0.05)
+        assert cmd is not None and cmd.vx == pytest.approx(0.2)
+    finally:
+        reader.close()
+        second.close()
+        second.unlink()
+
+
+def test_a_reader_with_fresh_data_never_detaches(shm_name):
+    writer = ObstacleScanWriter(name=shm_name)
+    reader = ObstacleScanReader(name=shm_name)
+    try:
+        for _ in range(20):
+            writer.write(-24.5, 4.08, 20, 1000, [150] * 13)
+            assert reader.read() is not None
+            time.sleep(0.05)
+        assert reader._shm is not None and reader._bad_since is None
+    finally:
+        reader.close()
+        writer.close()
+        writer.unlink()

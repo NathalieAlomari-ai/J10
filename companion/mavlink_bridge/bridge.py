@@ -36,6 +36,7 @@ from typing import Optional
 from j10_shm_protocol import NO_DATA_CM, OBSTACLE_BINS, REASON_TEXT, CVCommandReader, ObstacleScanReader
 from pymavlink import mavutil
 
+from .app_broadcast import AppBroadcaster
 from .config import BridgeConfig
 
 # MAVLink 2 from the start. pymavlink begins in MAVLink 1 and only switches once it hears
@@ -122,6 +123,13 @@ class MavlinkBridge:
         self._autopilot: Optional[int] = None
         self._params_checked = False
         self._offboard_requested = False
+        # The brake data, also to the phone app (off unless app_broadcast is set). Only
+        # with the RC brake on: without it there's nothing to copy.
+        self._app = (
+            AppBroadcaster(config.app_broadcast, config.app_broadcast_rate_hz,
+                           config.mavlink_source_system, config.mavlink_source_component)
+            if config.app_broadcast and self.obstacle_reader is not None else None
+        )
 
     # -- connection lifecycle -----------------------------------------------------------
 
@@ -419,6 +427,7 @@ class MavlinkBridge:
             report.angle_offset_deg,
             mavutil.mavlink.MAV_FRAME_BODY_FRD,  # angles relative to the nose, + = right
         )
+        self._to_app(lambda app: app.obstacles(report))
         if report.status != self._last_obstacle_status:
             # Once per change: on the pilot's ground station, "why won't it go forward?"
             # has an answer. The log gets it too.
@@ -430,7 +439,17 @@ class MavlinkBridge:
                 severity = mavutil.mavlink.MAV_SEVERITY_INFO
             text = f"JN10 brake: {report.status}" if report.braking else f"JN10: {report.status}"
             self._master.mav.statustext_send(severity, text.encode("ascii", "replace")[:50])
+            self._to_app(lambda app: app.status(severity, text.encode("ascii", "replace")))
             self._last_obstacle_status = report.status
+
+    def _to_app(self, send) -> None:
+        """The copy for the phone app: after the FC's, and never at its expense."""
+        if self._app is None:
+            return
+        try:
+            send(self._app)
+        except Exception:
+            log.exception("brake data to the app failed; the FC still has it")
 
     def _setpoint_loop(self) -> None:
         period = self.config.setpoint_period_s

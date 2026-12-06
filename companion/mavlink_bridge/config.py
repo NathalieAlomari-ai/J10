@@ -74,6 +74,11 @@ class BridgeConfig:
     obstacle_failsafe_distance_m: float = 1.0
     obstacle_failsafe_hfov_deg: float = 53.0
     obstacle_failsafe_bin_deg: float = 4.0
+    # Also send the brake data to the pilot's phone app, as a UDP broadcast on the drone's
+    # WiFi (see app_broadcast.py): e.g. "192.168.4.255:14551". "" = off (the default; the
+    # PW-Link helper tools/pi/pwlink.sh turns it on). Never the app's drone port 14550.
+    app_broadcast: str = ""
+    app_broadcast_rate_hz: float = 5.0
 
     # --- Indoor PT1 velocity envelope (independent of whatever the CV node asks for) -----
     # Conservative bench/tethered-testing limits. Raise

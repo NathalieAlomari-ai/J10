@@ -68,6 +68,8 @@ EOF
     fi
     export J10_BRIDGE_SERIAL_PORT="$LINK"
     export J10_BRIDGE_SETPOINT_RATE_HZ="${J10_BRIDGE_SETPOINT_RATE_HZ:-10}"
+    # The brake data also to the phone app on the drone WiFi (broadcast, its own port).
+    export J10_BRIDGE_APP_BROADCAST="${J10_BRIDGE_APP_BROADCAST:-192.168.4.255:14551}"
     exec "$REPO_ROOT/run.sh" bridge
     ;;
   *)

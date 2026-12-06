@@ -33,6 +33,18 @@ keep_running() {  # keep_running <name> <command...>
 }
 keep_running mediamtx "$MTX/mediamtx" "$MTX/mediamtx.yml" &
 MEDIAMTX=$!
+
+# Health log on the SD card (the Pi keeps no logs across a reboot): every 5 s the SoC
+# temperature, vcgencmd's throttle flags (0x50005 etc. = undervoltage/throttling now and
+# since boot) and the load. After the Pi drops out, the last lines say whether it was
+# power, heat, or neither. Capped at ~1 MB.
+HEALTH="$HOME/j10_health.log"
+( while :; do
+    [ -f "$HEALTH" ] && [ "$(stat -c %s "$HEALTH")" -gt 1000000 ] && mv "$HEALTH" "$HEALTH.old"
+    echo "$(date '+%F %T') $(vcgencmd measure_temp) $(vcgencmd get_throttled) load=$(cut -d' ' -f1 /proc/loadavg)" >> "$HEALTH"
+    sleep 5
+  done ) &
+HEALTH_LOG=$!
 export J10_CV_VIDEO_STREAM_PORT=$CAM_PORT
 # 960x720 @ 20 fps, 1.2 Mbit/s: measured on JN-10 (2026-12-06) with the bridge running,
 # PX4's brake data still arrived in 17 ms typical / 70 ms worst (it gives up at 500 ms),
@@ -46,7 +58,7 @@ export J10_CV_DETECT_SNAPSHOT_DIR="${EVIDENCE_DIR-$HOME/j10_evidence}"
 keep_running "camera node" "$REPO_ROOT/run.sh" camera &
 CAMERA=$!
 # The loops first, then what they run (run.sh execs the node; it stops on SIGINT).
-trap 'kill $CAMERA $MEDIAMTX 2>/dev/null; pkill -INT -f "[j]10-cv-node"; pkill -f "[m]ediamtx/mediamtx"; pkill -x ffmpeg; exit 0' INT TERM
+trap 'kill $CAMERA $MEDIAMTX $HEALTH_LOG 2>/dev/null; pkill -INT -f "[j]10-cv-node"; pkill -f "[m]ediamtx/mediamtx"; pkill -x ffmpeg; exit 0' INT TERM
 
 while :; do
   for _ in $(seq 1 60); do   # wait for the camera node's video port (model loading, restarts)

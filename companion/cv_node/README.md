@@ -87,14 +87,20 @@ drone when a person is in its path** (see "Person stop" below).
   command loop never waits for it.
 - **Output**: a log line whenever what's in view changes; the latest result as JSON in
   `/dev/shm/j10_detections.json`; and, with `J10_CV_DETECT_SNAPSHOT_DIR` set, annotated
-  JPEGs of frames that had a detection (rate-limited, capped at 200 files).
-- **Other classes**: `J10_CV_DETECT_LABELS=person,chair,...` — any name in
-  `models/labelmap.txt`.
+  JPEGs of frames that had a detection (rate-limited, capped at 200), each with the raw
+  frame (`.png`) and the result with scores (`.json`) beside it, for tuning.
+- **Confirmation**: a person brakes only once the next inference sees them in about the
+  same place; a first sighting triggers that second look at once
+  (`J10_CV_DETECT_PERSON_CONFIRM=0` to brake on the first sighting).
+- **Other classes**: `J10_CV_DETECT_LABELS=person,chair,...` — any name in the model's
+  labels file.
 
 ### Setup
 
 ```bash
-j10-fetch-model                 # one-time: downloads detect.tflite + labelmap.txt into models/
+j10-fetch-model                 # one-time: EfficientDet-Lite0 into models/ (checksum-verified)
+# the original model instead: j10-fetch-model --model ssd_mobilenet_v1, then
+#   J10_CV_DETECT_MODEL_PATH=models/detect.tflite J10_CV_DETECT_LABELS_PATH=models/labelmap.txt
 pip install ai-edge-litert      # the TFLite runtime; `tflite-runtime` on older Raspberry Pi OS
 ```
 

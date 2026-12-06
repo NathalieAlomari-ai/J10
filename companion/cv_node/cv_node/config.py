@@ -87,14 +87,18 @@ class CVNodeConfig:
     detect_enabled: bool = False
     # Relative paths are tried against the working directory, then this package's project
     # root (where `j10-fetch-model` puts them by default).
-    detect_model_path: str = "models/detect.tflite"
-    detect_labels_path: str = "models/labelmap.txt"
+    # EfficientDet-Lite0 (`j10-fetch-model`). The original SSD-MobileNet-v1 saw people in
+    # coats and shadows; for it: `j10-fetch-model --model ssd_mobilenet_v1` and
+    # J10_CV_DETECT_MODEL_PATH=models/detect.tflite J10_CV_DETECT_LABELS_PATH=models/labelmap.txt
+    detect_model_path: str = "models/efficientdet_lite0.tflite"
+    detect_labels_path: str = "models/efficientdet_lite0_labels.txt"
     # Comma-separated class names to report; everything else the model sees is dropped.
     detect_labels: str = "person"
-    # Measured on JN-10's camera indoors (2026-12-03): a person walking in scored
-    # 0.51-0.70; with nobody in the room, clothes on a hanger scored up to 0.49. No cut-off
-    # separates those cleanly (this model's limit), so 0.5 keeps false people rare and the
-    # 3 s hold (detect_person_hold_s) covers the person it misses now and then.
+    # Measured with the old SSD-MobileNet-v1 on JN-10's camera indoors (2026-12-03): a
+    # person walking in scored 0.51-0.70; with nobody in the room, clothes on a hanger
+    # scored up to 0.49. Kept at 0.5 for EfficientDet-Lite0 until it's measured the same
+    # way on JN-10 (the evidence snapshots hold the scores); the 3 s hold
+    # (detect_person_hold_s) covers the person it misses now and then.
     detect_score_threshold: float = 0.5
     # A ceiling, not a target: inference runs on its own thread and never faster than
     # this, so the Pi Zero 2W isn't pinned at 100% CPU just because frames are available.

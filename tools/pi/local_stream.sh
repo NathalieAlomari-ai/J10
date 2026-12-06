@@ -24,6 +24,9 @@ MEDIAMTX=$!
 export J10_CV_VIDEO_STREAM_PORT=$CAM_PORT
 export J10_CV_VIDEO_STREAM_WIDTH=${CAM_WIDTH:-640} J10_CV_VIDEO_STREAM_HEIGHT=${CAM_HEIGHT:-480}
 export J10_CV_VIDEO_STREAM_FPS=${CAM_FPS:-15} J10_CV_VIDEO_STREAM_BITRATE=${CAM_BITRATE:-500000}
+# Evidence for tuning the person brake: every frame with a person in it (annotated .jpg,
+# raw .png, scores .json), at most one per 2 s, capped at 200. EVIDENCE_DIR= turns it off.
+export J10_CV_DETECT_SNAPSHOT_DIR="${EVIDENCE_DIR-$HOME/j10_evidence}"
 "$REPO_ROOT/run.sh" camera &
 CAMERA=$!
 trap 'kill $CAMERA $MEDIAMTX 2>/dev/null; pkill -x ffmpeg; exit 0' INT TERM

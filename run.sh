@@ -17,7 +17,11 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV="$REPO_ROOT/companion/.venv"
-MODEL="$REPO_ROOT/companion/cv_node/models/detect.tflite"
+# The model the camera node will load (cv_node config: detect_model_path, relative paths
+# are under companion/cv_node). Checking any other file here would turn detection on or
+# off by the wrong one.
+MODEL="${J10_CV_DETECT_MODEL_PATH:-models/efficientdet_lite0.tflite}"
+[[ "$MODEL" = /* ]] || MODEL="$REPO_ROOT/companion/cv_node/$MODEL"
 
 say() { printf '\033[36m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[31mERROR\033[0m %s\n' "$*" >&2; exit 1; }

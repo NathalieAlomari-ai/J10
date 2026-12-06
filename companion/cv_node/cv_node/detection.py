@@ -5,13 +5,16 @@ Same split as ``obstacle_avoidance.py``: the part that turns raw model output in
 numpy arrays, and the part that owns a model file and an interpreter (``TFLiteDetector``)
 takes that interpreter as an injectable dependency so tests need neither.
 
-Why TFLite SSD-MobileNet and not something newer
-------------------------------------------------
-A Pi Zero 2W is four Cortex-A53 cores and 512 MB of RAM with no usable GPU/NPU. A
-quantized (uint8) SSD-MobileNet-v1 is ~4 MB on disk, runs on the CPU through XNNPACK, and
-ends in the standard ``TFLite_Detection_PostProcess`` op, so box decoding and NMS happen
-inside the model rather than in Python. Anything in the YOLO family at a useful input size
-is several times the compute for accuracy this airframe can't use at 2 Hz anyway.
+Which model
+-----------
+A Pi Zero 2W is four Cortex-A53 cores and 512 MB of RAM with no usable GPU/NPU. The
+default is EfficientDet-Lite0 (uint8, 320x320, ~4.5 MB); the original SSD-MobileNet-v1
+(300x300) is faster but saw people in coats and shadows on JN-10. Both run on the CPU
+through XNNPACK and end in the standard ``TFLite_Detection_PostProcess`` op, so box
+decoding and NMS happen inside the model rather than in Python, and either is a drop-in
+for the other (see ``fetch_model.py``). Detection runs at 1 Hz, so the extra compute of
+the better model is affordable. Anything in the YOLO family at a useful input size is
+several times the compute again (and Ultralytics' YOLO is AGPL-licensed).
 """
 
 from __future__ import annotations

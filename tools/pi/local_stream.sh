@@ -22,8 +22,12 @@ pkill -f "[j]n10_rtmp.sh"; pkill -f "[j]n10_h264.sh"; pkill -x rpicam-vid; pkill
 "$MTX/mediamtx" "$MTX/mediamtx.yml" &
 MEDIAMTX=$!
 export J10_CV_VIDEO_STREAM_PORT=$CAM_PORT
-export J10_CV_VIDEO_STREAM_WIDTH=${CAM_WIDTH:-640} J10_CV_VIDEO_STREAM_HEIGHT=${CAM_HEIGHT:-480}
-export J10_CV_VIDEO_STREAM_FPS=${CAM_FPS:-15} J10_CV_VIDEO_STREAM_BITRATE=${CAM_BITRATE:-500000}
+# 960x720 @ 20 fps, 1.2 Mbit/s: measured on JN-10 (2026-12-06) with the bridge running,
+# PX4's brake data still arrived in 17 ms typical / 70 ms worst (it gives up at 500 ms),
+# Pi ~20% CPU. Was 640x480 @ 15, 0.5 Mbit/s: CAM_WIDTH=640 CAM_HEIGHT=480 CAM_FPS=15
+# CAM_BITRATE=500000 to go back.
+export J10_CV_VIDEO_STREAM_WIDTH=${CAM_WIDTH:-960} J10_CV_VIDEO_STREAM_HEIGHT=${CAM_HEIGHT:-720}
+export J10_CV_VIDEO_STREAM_FPS=${CAM_FPS:-20} J10_CV_VIDEO_STREAM_BITRATE=${CAM_BITRATE:-1200000}
 # Evidence for tuning the person brake: every frame with a person in it (annotated .jpg,
 # raw .png, scores .json), at most one per 2 s, capped at 200. EVIDENCE_DIR= turns it off.
 export J10_CV_DETECT_SNAPSHOT_DIR="${EVIDENCE_DIR-$HOME/j10_evidence}"

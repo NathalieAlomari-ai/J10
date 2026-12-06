@@ -337,3 +337,43 @@ def test_a_broken_live_view_never_costs_the_command(tmp_path):
     node, writer = make_node([_blank_frame()], debug_view_path=str(tmp_path / "missing_dir" / "view.jpg"))
     node.run(max_iterations=3)
     assert len(writer.calls) == 3 and len(node.obstacle_writer.scans) == 3
+
+
+# --- camera watchdog ------------------------------------------------------------------------
+
+def _watch(node, timeout_s):
+    """Runs the watchdog on its own thread with a fake exit; returns the exit codes list."""
+    import threading
+    exits = []
+    t = threading.Thread(target=node._watch_camera, kwargs={"exit_fn": exits.append}, daemon=True)
+    t.start()
+    return exits, t
+
+
+def test_the_watchdog_exits_when_the_camera_stops_delivering():
+    node, _ = make_node([_blank_frame()], camera_stall_timeout_s=0.2)
+    node._last_frame_at = time.monotonic()
+    exits, t = _watch(node, 0.2)
+    t.join(timeout=2.0)
+    assert exits == [3]
+
+
+def test_the_watchdog_stays_quiet_while_frames_keep_coming():
+    node, _ = make_node([_blank_frame()], camera_stall_timeout_s=0.2)
+    node._last_frame_at = time.monotonic()
+    exits, t = _watch(node, 0.2)
+    deadline = time.monotonic() + 0.6
+    while time.monotonic() < deadline:
+        node._tick()  # a frame every few ms, like the 8 Hz loop but faster
+        time.sleep(0.02)
+    node.stop()
+    t.join(timeout=2.0)
+    assert exits == []
+
+
+def test_a_failed_read_does_not_count_as_a_frame():
+    node, _ = make_node([_blank_frame()])
+    node.frame_source.read = lambda: None
+    node._last_frame_at = before = time.monotonic() - 10.0
+    node._tick()
+    assert node._last_frame_at == before

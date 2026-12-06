@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -68,6 +69,7 @@ class CVNode:
         self._view_due = 0.0
         self._view_failed = False
         self._stop = False
+        self._last_frame_at = time.monotonic()  # watchdog: last frame the camera delivered
         if self.detection_worker is not None:
             self.detection_worker.start()
 
@@ -80,6 +82,9 @@ class CVNode:
         signal handler calling ``stop()`` instead (see ``__main__.py``). When set, this
         also skips the inter-tick sleep so a test doesn't pay for real wall-clock time."""
         period = self.config.write_period_s
+        self._last_frame_at = time.monotonic()
+        if self.config.camera_stall_timeout_s > 0 and max_iterations is None:
+            threading.Thread(target=self._watch_camera, name="j10-camera-watchdog", daemon=True).start()
         next_tick = time.monotonic()
         overrun_warned_at = 0.0
         iterations = 0
@@ -101,11 +106,26 @@ class CVNode:
                     overrun_warned_at = now
                 next_tick = now
 
+    def _watch_camera(self, exit_fn=os._exit) -> None:
+        """Exits the process when the camera stops delivering frames (see
+        ``camera_stall_timeout_s``). ``os._exit``, not an exception: the main thread is
+        stuck inside the camera call and would never see one."""
+        timeout = self.config.camera_stall_timeout_s
+        while not self._stop:
+            stalled = time.monotonic() - self._last_frame_at
+            if stalled > timeout:
+                log.error("camera delivered no frame for %.1f s (hung?); exiting so it can be "
+                          "restarted", stalled)
+                exit_fn(3)
+                return
+            time.sleep(min(0.5, timeout / 4))
+
     def _tick(self) -> None:
         frame = self.frame_source.read()
         if frame is None:
             log.warning("camera read failed; skipping this tick (bridge will fail safe on staleness)")
             return
+        self._last_frame_at = time.monotonic()
 
         # Hand the frame over and move on — detection runs on its own thread at its own
         # (much slower) rate and must never hold up the command this tick has to write.

@@ -193,6 +193,14 @@ class CVNodeConfig:
     person_height_m: float = 1.7
     person_width_m: float = 0.45
 
+    # --- camera watchdog --------------------------------------------------------------------
+    # The Pi camera can hang ("Camera frontend has timed out", e.g. a loose ribbon): the
+    # capture call then never returns and the whole node freezes. With no new frame for
+    # this long, the node logs it and exits (code 3) so whatever runs it can restart it
+    # (tools/pi/local_stream.sh does). Meanwhile the bridge already brakes on "camera data
+    # stale" (0.4 s). 0 = off.
+    camera_stall_timeout_s: float = 5.0
+
     # --- live view (bench testing only) --------------------------------------------------
     # The camera belongs to this node, so a person watching can't open it separately. Set a
     # path (e.g. /dev/shm/j10_view.jpg) and the node writes a small JPEG there of what it

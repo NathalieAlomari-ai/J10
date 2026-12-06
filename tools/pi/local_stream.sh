@@ -19,7 +19,19 @@ command -v ffmpeg >/dev/null || { echo "ffmpeg missing: sudo apt install -y ffmp
 # The boot stream holds the camera: stop it (a reboot starts it again).
 pkill -f "[j]n10_rtmp.sh"; pkill -f "[j]n10_h264.sh"; pkill -x rpicam-vid; pkill -x ffmpeg; sleep 1
 
-"$MTX/mediamtx" "$MTX/mediamtx.yml" &
+# Each part restarts itself if it ends, so one hiccup doesn't take the stream (or the
+# brake) down for the rest of the session: the camera node exits on purpose when the
+# camera hangs (camera_stall_timeout_s), and the bridge re-attaches to the new node's data
+# by itself.
+keep_running() {  # keep_running <name> <command...>
+  name=$1; shift
+  while :; do
+    "$@"
+    echo "$(date +%T) $name exited ($?), restarting in 2 s"
+    sleep 2
+  done
+}
+keep_running mediamtx "$MTX/mediamtx" "$MTX/mediamtx.yml" &
 MEDIAMTX=$!
 export J10_CV_VIDEO_STREAM_PORT=$CAM_PORT
 # 960x720 @ 20 fps, 1.2 Mbit/s: measured on JN-10 (2026-12-06) with the bridge running,
@@ -31,19 +43,19 @@ export J10_CV_VIDEO_STREAM_FPS=${CAM_FPS:-20} J10_CV_VIDEO_STREAM_BITRATE=${CAM_
 # Evidence for tuning the person brake: every frame with a person in it (annotated .jpg,
 # raw .png, scores .json), at most one per 2 s, capped at 200. EVIDENCE_DIR= turns it off.
 export J10_CV_DETECT_SNAPSHOT_DIR="${EVIDENCE_DIR-$HOME/j10_evidence}"
-"$REPO_ROOT/run.sh" camera &
+keep_running "camera node" "$REPO_ROOT/run.sh" camera &
 CAMERA=$!
-trap 'kill $CAMERA $MEDIAMTX 2>/dev/null; pkill -x ffmpeg; exit 0' INT TERM
+# The loops first, then what they run (run.sh execs the node; it stops on SIGINT).
+trap 'kill $CAMERA $MEDIAMTX 2>/dev/null; pkill -INT -f "[j]10-cv-node"; pkill -f "[m]ediamtx/mediamtx"; pkill -x ffmpeg; exit 0' INT TERM
 
-for _ in $(seq 1 60); do   # wait for the camera node's video port (model loading)
-  python3 -c "import socket; socket.create_connection(('127.0.0.1', $CAM_PORT), 1).close()" 2>/dev/null && break
-  sleep 1
-done
-while kill -0 $CAMERA 2>/dev/null; do
+while :; do
+  for _ in $(seq 1 60); do   # wait for the camera node's video port (model loading, restarts)
+    python3 -c "import socket; socket.create_connection(('127.0.0.1', $CAM_PORT), 1).close()" 2>/dev/null && break
+    sleep 1
+  done
   echo "$(date +%T) relaying camera -> rtsp://127.0.0.1:8554/jn10"
   ffmpeg -hide_banner -loglevel error -nostdin -fflags +genpts+nobuffer -use_wallclock_as_timestamps 1 \
     -f h264 -i "tcp://127.0.0.1:$CAM_PORT" -map 0:v:0 -c:v copy -an \
     -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:8554/jn10
   echo "$(date +%T) relay ended, retrying"; sleep 2
 done
-kill $MEDIAMTX 2>/dev/null

@@ -94,12 +94,14 @@ class CVNodeConfig:
     detect_labels_path: str = "models/efficientdet_lite0_labels.txt"
     # Comma-separated class names to report; everything else the model sees is dropped.
     detect_labels: str = "person"
-    # Measured with the old SSD-MobileNet-v1 on JN-10's camera indoors (2026-12-03): a
-    # person walking in scored 0.51-0.70; with nobody in the room, clothes on a hanger
-    # scored up to 0.49. Kept at 0.5 for EfficientDet-Lite0 until it's measured the same
-    # way on JN-10 (the evidence snapshots hold the scores); the 3 s hold
-    # (detect_person_hold_s) covers the person it misses now and then.
-    detect_score_threshold: float = 0.5
+    # Measured with EfficientDet-Lite0 on JN-10's camera indoors, drone on the floor
+    # (2026-12-06): a person standing/walking 1-2 m ahead scored 0.69-0.91 (mostly
+    # 0.77-0.87); a backpack that the old model also called a person scored 0.50-0.61;
+    # an empty view scored nothing above 0.2. 0.65 sits between them. Lower scores only
+    # came while the person was stepping out of view, which the 3 s hold
+    # (detect_person_hold_s) covers. (Old SSD-MobileNet-v1, 2026-12-03: people 0.51-0.70,
+    # clothes on a hanger up to 0.49, so it used 0.5; set that back with it.)
+    detect_score_threshold: float = 0.65
     # A ceiling, not a target: inference runs on its own thread and never faster than
     # this, so the Pi Zero 2W isn't pinned at 100% CPU just because frames are available.
     # 1 Hz, not 2: inference is most of the Pi's CPU load and heat (~150 ms each on a

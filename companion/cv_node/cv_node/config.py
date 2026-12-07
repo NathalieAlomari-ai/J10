@@ -95,12 +95,14 @@ class CVNodeConfig:
     detect_labels_path: str = "models/mobiledet_labels.txt"
     # Comma-separated class names to report; everything else the model sees is dropped.
     detect_labels: str = "person"
-    # MobileDet, on a test set at the camera's 320x240 (2026-12-06): every person 0.54 or
-    # more (legs only 0.61; small and far 0.54-0.77), empty scenes 0.19 at most. 0.5 is
-    # PROVISIONAL until measured on JN-10 the way Lite0 was (person vs. the backpack it
-    # called a person: Lite0 0.69-0.91 vs 0.50-0.61, hence its 0.65). The 3 s hold
-    # (detect_person_hold_s) covers the person it misses now and then.
-    detect_score_threshold: float = 0.5
+    # MobileDet measured on JN-10's camera (2026-12-06/07, Pi, side by side with Lite0 on
+    # the same frames): a person close (0.7-1 m, legs/body) and at ~3 m scored mostly
+    # 0.59-0.77; the backpack the old model called a person scored 0.45-0.55; an empty
+    # room 0. At 0.58 MobileDet caught 93% of person frames, longest miss ~0.5 s (the 3 s
+    # hold covers it). Lite0 at its 0.65 caught 75%, with a 3.5 s miss: longer than the
+    # hold, so the brake would have released with someone there. The margin over the
+    # backpack is thin (0.03): the evidence snapshots are there to catch what beats it.
+    detect_score_threshold: float = 0.58
     # A ceiling, not a target: inference runs on its own thread and never faster than
     # this, so the Pi Zero 2W isn't pinned at 100% CPU just because frames are available.
     # 1 Hz, not 2: inference is most of the Pi's CPU load and heat (~150 ms each on a

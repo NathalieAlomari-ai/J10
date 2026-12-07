@@ -46,12 +46,13 @@ HEALTH="$HOME/j10_health.log"
   done ) &
 HEALTH_LOG=$!
 export J10_CV_VIDEO_STREAM_PORT=$CAM_PORT
-# 960x720 @ 20 fps, 1.2 Mbit/s: measured on JN-10 (2026-12-06) with the bridge running,
-# PX4's brake data still arrived in 17 ms typical / 70 ms worst (it gives up at 500 ms),
-# Pi ~20% CPU. Was 640x480 @ 15, 0.5 Mbit/s: CAM_WIDTH=640 CAM_HEIGHT=480 CAM_FPS=15
+# 960x720 @ 15 fps, 0.8 Mbit/s. 1.2 Mbit/s @ 20 looked fine on 2026-12-06, but that was
+# measured with nobody watching: with the app playing it over the PW-Link (ESP8266) link
+# loss hit ~31% and the app lost the drone (2026-12-07). 0.8 Mbit/s had 0% loss with a
+# viewer on 2026-12-03. Was 640x480 @ 15, 0.5 Mbit/s: CAM_WIDTH=640 CAM_HEIGHT=480
 # CAM_BITRATE=500000 to go back.
 export J10_CV_VIDEO_STREAM_WIDTH=${CAM_WIDTH:-960} J10_CV_VIDEO_STREAM_HEIGHT=${CAM_HEIGHT:-720}
-export J10_CV_VIDEO_STREAM_FPS=${CAM_FPS:-20} J10_CV_VIDEO_STREAM_BITRATE=${CAM_BITRATE:-1200000}
+export J10_CV_VIDEO_STREAM_FPS=${CAM_FPS:-15} J10_CV_VIDEO_STREAM_BITRATE=${CAM_BITRATE:-800000}
 # Evidence for tuning the person brake: every frame with a person in it (annotated .jpg,
 # raw .png, scores .json), at most one per 2 s, capped at 200. EVIDENCE_DIR= turns it off.
 export J10_CV_DETECT_SNAPSHOT_DIR="${EVIDENCE_DIR-$HOME/j10_evidence}"

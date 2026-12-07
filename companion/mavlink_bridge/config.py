@@ -79,6 +79,10 @@ class BridgeConfig:
     # PW-Link helper tools/pi/pwlink.sh turns it on). Never the app's drone port 14550.
     app_broadcast: str = ""
     app_broadcast_rate_hz: float = 5.0
+    # The companion's own live video, announced to the app with the brake data (MAVLink
+    # VIDEO_STREAM_INFORMATION, every 2 s) so it never has to guess the address. "{ip}" is
+    # replaced by this computer's address on the app's network. "" = not announced.
+    app_video_url: str = ""
 
     # --- Indoor PT1 velocity envelope (independent of whatever the CV node asks for) -----
     # Conservative bench/tethered-testing limits. Raise

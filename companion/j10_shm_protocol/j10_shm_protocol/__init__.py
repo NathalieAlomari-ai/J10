@@ -126,6 +126,27 @@ class CVCommandWriter:
         self._shm.unlink()
 
 
+def _attach_reader(name: str) -> shared_memory.SharedMemory:
+    """Attach to an existing segment as a reader that doesn't own it.
+
+    Python's resource tracker treats every SharedMemory it sees as owned and unlinks it
+    when the process exits, so a bridge restart would delete the camera node's live
+    segment out from under it (and the new bridge would find "no camera data" until the
+    node restarted too). Python 3.13+ can opt out (track=False); older ones are told to
+    forget it right after attaching.
+    """
+    try:
+        return shared_memory.SharedMemory(name=name, create=False, track=False)
+    except TypeError:  # Python < 3.13: no track argument
+        shm = shared_memory.SharedMemory(name=name, create=False)
+        try:
+            from multiprocessing import resource_tracker
+            resource_tracker.unregister(shm._name, "shared_memory")  # noqa: SLF001
+        except Exception:
+            pass
+        return shm
+
+
 # A reader holds on to the segment it attached to. When the CV node restarts it unlinks
 # that segment and creates a new one under the same name, and the old mapping then just
 # stops changing: without this, the bridge would read a frozen, ever older scan forever
@@ -149,7 +170,7 @@ class CVCommandReader:
         if self._shm is not None:
             return True
         try:
-            self._shm = shared_memory.SharedMemory(name=self._name, create=False)
+            self._shm = _attach_reader(self._name)
         except FileNotFoundError:
             return False
         if self._shm.size < SHM_SIZE:
@@ -309,7 +330,7 @@ class ObstacleScanReader:
     def read(self) -> Optional[ObstacleScan]:
         if self._shm is None:
             try:
-                self._shm = shared_memory.SharedMemory(name=self._name, create=False)
+                self._shm = _attach_reader(self._name)
             except FileNotFoundError:
                 return None
             if self._shm.size < OBSTACLE_SHM_SIZE:

@@ -70,6 +70,10 @@ EOF
     export J10_BRIDGE_SETPOINT_RATE_HZ="${J10_BRIDGE_SETPOINT_RATE_HZ:-10}"
     # The brake data also to the phone app on the drone WiFi (broadcast, its own port).
     export J10_BRIDGE_APP_BROADCAST="${J10_BRIDGE_APP_BROADCAST:-192.168.4.255:14551}"
+    # And where the Pi's own video is (tools/pi/local_stream.sh): the app plays this.
+    # (In its own variable: a "}" inside ${VAR-default} would end the default early.)
+    app_video='http://{ip}:8889/jn10/whep'
+    export J10_BRIDGE_APP_VIDEO_URL="${J10_BRIDGE_APP_VIDEO_URL-$app_video}"
     exec "$REPO_ROOT/run.sh" bridge
     ;;
   *)

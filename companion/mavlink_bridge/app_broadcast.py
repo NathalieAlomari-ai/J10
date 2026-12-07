@@ -43,9 +43,13 @@ def parse_target(target: str) -> tuple[str, int]:
 
 
 class AppBroadcaster:
+    VIDEO_EVERY_S = 2.0
+
     def __init__(self, target: str, rate_hz: float, source_system: int, source_component: int,
-                 sock: Optional[socket.socket] = None):
+                 sock: Optional[socket.socket] = None, video_url: str = ""):
         self._addr = parse_target(target)
+        self._video_url = video_url
+        self._next_video = 0.0
         self._period = 1.0 / rate_hz
         self._next = 0.0
         self._t0 = time.monotonic()
@@ -61,6 +65,9 @@ class AppBroadcaster:
         if now < self._next:
             return
         self._next = now + self._period
+        if self._video_url and now >= self._next_video:
+            self._next_video = now + self.VIDEO_EVERY_S
+            self.video()
         self._send(self._mav.obstacle_distance_encode(
             max(0, int((now - self._t0) * 1e6)),  # since start; never negative (uint64)
             mavutil.mavlink.MAV_DISTANCE_SENSOR_UNKNOWN,
@@ -72,6 +79,32 @@ class AppBroadcaster:
             report.angle_offset_deg,
             mavutil.mavlink.MAV_FRAME_BODY_FRD,
         ))
+
+    def video(self) -> None:
+        """Announce the live video address (MAVLink VIDEO_STREAM_INFORMATION), "{ip}"
+        filled in with this computer's address towards the app. The app plays exactly
+        this, rather than guessing from the sender address, which is wrong behind a
+        relay (the Android emulator sees the laptop's)."""
+        ip = self.local_ip()
+        if ip is None and "{ip}" in self._video_url:
+            return  # not on the app's network right now
+        uri = self._video_url.replace("{ip}", ip or "")
+        self._send(self._mav.video_stream_information_encode(
+            1, 1, mavutil.mavlink.VIDEO_STREAM_TYPE_RTPUDP, mavutil.mavlink.VIDEO_STREAM_STATUS_FLAGS_RUNNING,
+            0.0, 0, 0, 0, 0, 0, b"jn10", uri.encode()[:160]))
+
+    def local_ip(self) -> Optional[str]:
+        """This computer's address on the network the app is on (the one the broadcast
+        leaves from). No packet is sent: connecting a UDP socket only picks a route."""
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                # Linux refuses to aim a socket at a broadcast address without this.
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                s.connect(self._addr)
+                ip = s.getsockname()[0]
+            return None if ip.startswith("0.") else ip
+        except OSError:
+            return None
 
     def status(self, severity: int, text: bytes) -> None:
         self._send(self._mav.statustext_encode(severity, text[:50]))

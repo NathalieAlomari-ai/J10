@@ -222,3 +222,24 @@ def test_a_reader_with_fresh_data_never_detaches(shm_name):
         reader.close()
         writer.close()
         writer.unlink()
+
+
+def test_a_reader_exiting_never_deletes_the_writers_segment(shm_name):
+    # A bridge restart must not take the camera node's live segment with it.
+    import subprocess, sys, textwrap
+    writer = ObstacleScanWriter(name=shm_name)
+    try:
+        writer.write(-24.5, 4.08, 20, 1000, [150] * 13)
+        code = textwrap.dedent(f"""
+            from j10_shm_protocol import ObstacleScanReader
+            r = ObstacleScanReader(name={shm_name!r})
+            assert r.read() is not None
+        """)
+        subprocess.run([sys.executable, "-c", code], check=True)  # reads, then exits
+        time.sleep(1.0)  # Python's cleanup runs in a helper process, just after the exit
+        fresh = ObstacleScanReader(name=shm_name)
+        assert fresh.read() is not None, "the segment was deleted when the first reader exited"
+        fresh.close()
+    finally:
+        writer.close()
+        writer.unlink()

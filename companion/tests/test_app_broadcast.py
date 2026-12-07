@@ -107,3 +107,41 @@ def test_a_broken_app_copy_never_costs_the_fc_its_data():
 
 def test_off_by_default():
     assert make_bridge(scan())._app is None
+
+
+def test_the_video_address_is_announced_with_this_computers_address(monkeypatch):
+    sent = []
+
+    class Sock:
+        def setsockopt(self, *a): pass
+        def sendto(self, data, addr): sent.append(data)
+        def close(self): pass
+
+    app = AppBroadcaster("127.0.0.255:14551", 5.0, 1, 191, sock=Sock(), video_url="http://{ip}:8889/jn10/whep")
+    monkeypatch.setattr(app, "local_ip", lambda: "192.168.4.3")
+    app.obstacles(make_bridge(scan())._compute_obstacles(), now=10.0)
+    mav = mavutil.mavlink.MAVLink(None)
+    msgs = [m for d in sent for m in (mav.parse_buffer(d) or [])]
+    video = [m for m in msgs if m.get_type() == "VIDEO_STREAM_INFORMATION"]
+    assert video and video[0].uri == "http://192.168.4.3:8889/jn10/whep"
+    assert video[0].get_srcComponent() == 191
+    sent.clear()
+    app.obstacles(make_bridge(scan())._compute_obstacles(), now=10.5)  # next scan: no repeat within 2 s
+    assert not [m for d in sent for m in (mav.parse_buffer(d) or []) if m.get_type() == "VIDEO_STREAM_INFORMATION"]
+
+
+def test_no_video_announced_without_an_address_or_a_url(monkeypatch):
+    sent = []
+
+    class Sock:
+        def setsockopt(self, *a): pass
+        def sendto(self, data, addr): sent.append(data)
+        def close(self): pass
+
+    app = AppBroadcaster("127.0.0.255:14551", 5.0, 1, 191, sock=Sock(), video_url="http://{ip}:8889/x")
+    monkeypatch.setattr(app, "local_ip", lambda: None)
+    app.obstacles(make_bridge(scan())._compute_obstacles(), now=10.0)
+    quiet = AppBroadcaster("127.0.0.255:14551", 5.0, 1, 191, sock=Sock())
+    quiet.obstacles(make_bridge(scan())._compute_obstacles(), now=10.0)
+    mav = mavutil.mavlink.MAVLink(None)
+    assert not [m for d in sent for m in (mav.parse_buffer(d) or []) if m.get_type() == "VIDEO_STREAM_INFORMATION"]

@@ -127,7 +127,8 @@ class MavlinkBridge:
         # with the RC brake on: without it there's nothing to copy.
         self._app = (
             AppBroadcaster(config.app_broadcast, config.app_broadcast_rate_hz,
-                           config.mavlink_source_system, config.mavlink_source_component)
+                           config.mavlink_source_system, config.mavlink_source_component,
+                           video_url=config.app_video_url)
             if config.app_broadcast and self.obstacle_reader is not None else None
         )
 

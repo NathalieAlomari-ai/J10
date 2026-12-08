@@ -44,12 +44,18 @@ def parse_target(target: str) -> tuple[str, int]:
 
 class AppBroadcaster:
     VIDEO_EVERY_S = 2.0
+    # The last brake status goes out again this often: on a lossy link (the PW-Link drops
+    # 10%+ with video) a status sent only on change can be lost, leaving the app showing
+    # an old reason for as long as nothing changes.
+    STATUS_EVERY_S = 2.0
 
     def __init__(self, target: str, rate_hz: float, source_system: int, source_component: int,
                  sock: Optional[socket.socket] = None, video_url: str = ""):
         self._addr = parse_target(target)
         self._video_url = video_url
         self._next_video = 0.0
+        self._last_status: Optional[tuple[int, bytes]] = None
+        self._next_status = 0.0
         self._period = 1.0 / rate_hz
         self._next = 0.0
         self._t0 = time.monotonic()
@@ -68,6 +74,9 @@ class AppBroadcaster:
         if self._video_url and now >= self._next_video:
             self._next_video = now + self.VIDEO_EVERY_S
             self.video()
+        if self._last_status is not None and now >= self._next_status:
+            self._next_status = now + self.STATUS_EVERY_S
+            self._send(self._mav.statustext_encode(*self._last_status))
         self._send(self._mav.obstacle_distance_encode(
             max(0, int((now - self._t0) * 1e6)),  # since start; never negative (uint64)
             mavutil.mavlink.MAV_DISTANCE_SENSOR_UNKNOWN,
@@ -106,7 +115,12 @@ class AppBroadcaster:
         except OSError:
             return None
 
-    def status(self, severity: int, text: bytes) -> None:
+    def status(self, severity: int, text: bytes, now: Optional[float] = None) -> None:
+        """Sent now, and repeated every STATUS_EVERY_S with the obstacle data until the
+        next status replaces it."""
+        now = time.monotonic() if now is None else now
+        self._last_status = (severity, text[:50])
+        self._next_status = now + self.STATUS_EVERY_S
         self._send(self._mav.statustext_encode(severity, text[:50]))
 
     def _send(self, msg) -> None:

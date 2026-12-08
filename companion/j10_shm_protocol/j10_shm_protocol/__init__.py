@@ -155,6 +155,10 @@ def _attach_reader(name: str) -> shared_memory.SharedMemory:
 # next read. If nothing was replaced, that re-reads the same segment: one cheap syscall.
 REATTACH_AFTER_S = 0.5
 
+# Between read retries when a read collides with a write (the writer takes microseconds,
+# so a short pause lets it finish instead of retrying into the same write).
+_RETRY_PAUSE_S = 0.0002
+
 
 class CVCommandReader:
     """Used by the bridge. Attaches lazily and tolerates the CV node not being up yet —
@@ -165,6 +169,7 @@ class CVCommandReader:
         self._max_retries = max_retries
         self._shm: Optional[shared_memory.SharedMemory] = None
         self._bad_since: Optional[float] = None  # monotonic: when reads went stale/bad
+        self._last_good = None  # the last complete read: stands in for one that collided
 
     def _ensure_attached(self) -> bool:
         if self._shm is not None:
@@ -192,7 +197,9 @@ class CVCommandReader:
 
     def _read_once(self) -> Optional[CVCommand]:
         buf = self._shm.buf
-        for _ in range(self._max_retries):
+        for attempt in range(self._max_retries):
+            if attempt:
+                time.sleep(_RETRY_PAUSE_S)
             seq1 = _SEQ_STRUCT.unpack_from(buf, _SEQ_OFFSET)[0]
             if seq1 % 2 == 1:
                 continue  # writer mid-update
@@ -202,8 +209,9 @@ class CVCommandReader:
                 continue  # writer started a new update mid-read
             if magic != _MAGIC:
                 return None
-            return CVCommand(ts_ns, vx, vy, vz, yaw_rate, bool(valid))
-        return None
+            self._last_good = CVCommand(ts_ns, vx, vy, vz, yaw_rate, bool(valid))
+            return self._last_good
+        return self._last_good  # every try collided with a write: the last complete one
 
     def close(self) -> None:
         if self._shm is not None:
@@ -326,6 +334,7 @@ class ObstacleScanReader:
         self._max_retries = max_retries
         self._shm: Optional[shared_memory.SharedMemory] = None
         self._bad_since: Optional[float] = None  # monotonic: when reads went stale/bad
+        self._last_good = None  # the last complete read: stands in for one that collided
 
     def read(self) -> Optional[ObstacleScan]:
         if self._shm is None:
@@ -343,7 +352,9 @@ class ObstacleScanReader:
 
     def _read_once(self) -> Optional[ObstacleScan]:
         buf = self._shm.buf
-        for _ in range(self._max_retries):
+        for attempt in range(self._max_retries):
+            if attempt:
+                time.sleep(_RETRY_PAUSE_S)
             seq1 = _SEQ_STRUCT.unpack_from(buf, _SEQ_OFFSET)[0]
             if seq1 % 2 == 1:
                 continue
@@ -354,8 +365,12 @@ class ObstacleScanReader:
             magic, _seq, ts_ns, offset, increment, min_cm, max_cm, reason = fields_[:8]
             if magic != _OBS_MAGIC or ts_ns == 0:
                 return None  # never written
-            return ObstacleScan(ts_ns, offset, increment, min_cm, max_cm, reason, tuple(fields_[8:]))
-        return None
+            self._last_good = ObstacleScan(ts_ns, offset, increment, min_cm, max_cm, reason, tuple(fields_[8:]))
+            return self._last_good
+        # Every try collided with a write. The last complete scan stands in: its age keeps
+        # growing, so the staleness timeout still catches a writer that really stopped.
+        # Before, this returned None: a 0.1 s "no camera data" blip on a healthy link.
+        return self._last_good
 
     def close(self) -> None:
         if self._shm is not None:

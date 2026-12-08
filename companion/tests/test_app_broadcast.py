@@ -145,3 +145,27 @@ def test_no_video_announced_without_an_address_or_a_url(monkeypatch):
     quiet.obstacles(make_bridge(scan())._compute_obstacles(), now=10.0)
     mav = mavutil.mavlink.MAVLink(None)
     assert not [m for d in sent for m in (mav.parse_buffer(d) or []) if m.get_type() == "VIDEO_STREAM_INFORMATION"]
+
+
+def test_the_brake_status_is_repeated_so_a_lost_one_heals():
+    sent = []
+
+    class Sock:
+        def setsockopt(self, *a): pass
+        def sendto(self, data, addr): sent.append(data)
+        def close(self): pass
+
+    app = AppBroadcaster("127.0.0.255:14551", 5.0, 1, 191, sock=Sock())
+    report = make_bridge(scan())._compute_obstacles()
+    app.status(4, b"JN10 brake: person ahead", now=10.0)
+    mav = mavutil.mavlink.MAVLink(None)
+
+    def texts(now):
+        sent.clear()
+        app.obstacles(report, now=now)
+        return [m.text for d in sent for m in (mav.parse_buffer(d) or []) if m.get_type() == "STATUSTEXT"]
+
+    assert texts(10.5) == [], "not again within 2 s"
+    assert texts(12.1) == ["JN10 brake: person ahead"], "repeated with the obstacle data"
+    app.status(6, b"JN10: path clear", now=12.2)
+    assert texts(14.3) == ["JN10: path clear"], "the newest status is the one repeated"

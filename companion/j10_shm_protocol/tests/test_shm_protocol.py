@@ -243,3 +243,23 @@ def test_a_reader_exiting_never_deletes_the_writers_segment(shm_name):
     finally:
         writer.close()
         writer.unlink()
+
+
+def test_a_read_that_collides_with_every_write_returns_the_last_good_scan(shm_name):
+    # Writer stuck mid-update (odd seqlock counter) for the whole read: before, this read
+    # returned None, which the bridge reported as "no camera data" for a tick.
+    import struct
+    writer = ObstacleScanWriter(name=shm_name)
+    reader = ObstacleScanReader(name=shm_name)
+    try:
+        writer.write(-24.5, 4.08, 20, 1000, [150] * 13)
+        good = reader.read()
+        assert good is not None
+        struct.pack_into("<I", writer._buf, 4, 999)  # odd seq: "writer mid-update"
+        again = reader.read()
+        assert again == good, "the last complete scan stands in"
+        assert again.timestamp_ns == good.timestamp_ns, "with its own timestamp, so it ages and goes stale"
+    finally:
+        reader.close()
+        writer.close()
+        writer.unlink()

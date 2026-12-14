@@ -6,6 +6,8 @@ JN-10 is a small indoor drone for warehouses. A pilot flies it by RC.
 automatic inventory check that flags expired products on a dashboard.**
 
 > **Testing on the drone? Start here: [TESTING.md](TESTING.md)**
+>
+> **What changed on this branch: [CHANGES-brake-fixes.md](CHANGES-brake-fixes.md)**
 
 ## Main goals
 
